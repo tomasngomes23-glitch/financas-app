@@ -11,7 +11,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const eur = n => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(n || 0);
 const ymOf = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 const shiftMonth = (m, n) => { const [y, mo] = m.split('-').map(Number); return ymOf(new Date(y, mo - 1 + n, 1)); };
-const monthLabel = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo - 1, 1).toLocaleDateString('pt-PT', { month: 'long', year: 'numeric' }); };
+const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
+const monthLabel = m => { const [y, mo] = m.split('-').map(Number); return cap1(new Date(y, mo - 1, 1).toLocaleDateString('pt-PT', { month: 'long', year: 'numeric' })); };
 const todayStr = () => { const d = new Date(); return `${ymOf(d)}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const sum = (arr, f = x => x.amount) => arr.reduce((a, x) => a + (+f(x) || 0), 0);
@@ -140,156 +141,228 @@ function logout() {
   localStorage.removeItem(LS); S = null; state.config = null; state.months = {}; render();
 }
 
+// ---------- ícones & helpers visuais ----------
+const ICONS = {
+  chart: '<path d="M3 3v18h18"/><path d="m7 15 4-4 3 3 5-6"/>',
+  list: '<path d="M8 6h13M8 12h13M8 18h13"/><path d="M3 6h.01M3 12h.01M3 18h.01"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  sliders: '<path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  chevL: '<path d="m15 18-6-6 6-6"/>',
+  chevR: '<path d="m9 18 6-6-6-6"/>',
+  refresh: '<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',
+  search: '<circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>',
+  trash: '<path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/>',
+  download: '<path d="M12 3v12M7 10l5 5 5-5M5 21h14"/>',
+  upload: '<path d="M12 21V9M7 14l5-5 5 5M5 3h14"/>',
+  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
+  arrowDown: '<path d="M12 5v14M19 12l-7 7-7-7"/>',
+  arrowUp: '<path d="M12 19V5M5 12l7-7 7 7"/>',
+  x: '<path d="M18 6 6 18M6 6l12 12"/>',
+  inbox: '<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.5 5.1 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.5-6.9A2 2 0 0 0 16.7 4H7.3a2 2 0 0 0-1.8 1.1z"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/>',
+  grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
+  tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><path d="M7.5 7.5h.01"/>',
+  save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
+  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>'
+};
+const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
+const PALETTE = ['#0d9488', '#6366f1', '#f59e0b', '#ec4899', '#0ea5e9', '#84cc16', '#8b5cf6', '#f97316', '#14b8a6', '#ef4444'];
+const TYPE_COLORS = ['#6366f1', '#f59e0b', '#0ea5e9', '#ec4899', '#84cc16'];
+const colorOf = s => {
+  const c = state.config;
+  if (c) for (const k of ['sections', 'people']) { const i = c[k].indexOf(s); if (i >= 0) return PALETTE[i % PALETTE.length]; }
+  let h = 0; for (const ch of String(s || '')) h = (h * 31 + ch.charCodeAt(0)) >>> 0; return PALETTE[h % PALETTE.length];
+};
+const typeColor = k => { const i = (state.config?.types || []).indexOf(k); return i >= 0 ? TYPE_COLORS[i % TYPE_COLORS.length] : colorOf(k); };
+const initial = s => (String(s || '?').trim()[0] || '?').toUpperCase();
+const avatar = (name, size = '') => `<span class="avatar ${size}" style="--c:${colorOf(name)}">${esc(initial(name))}</span>`;
+const dayLabel = d => cap1(new Date(d + 'T00:00:00').toLocaleDateString('pt-PT', { weekday: 'short', day: 'numeric', month: 'short' }));
+const skeleton = () => '<div class="skel h"></div><div class="skel"></div><div class="skel"></div>';
+const empty = (icon, title, sub) => `<div class="empty">${ic(icon)}<b>${title}</b><span>${sub || ''}</span></div>`;
+const signedEur = (n) => (n >= 0 ? '+' : '−') + eur(Math.abs(n));
+const loadingM = new Set();
+function ensureMonth(m) {
+  if (loadingM.has(m)) return;
+  loadingM.add(m);
+  loadMonth(m).then(render).catch(e => toast(e.message || 'Erro a carregar', true)).finally(() => loadingM.delete(m));
+}
+
 // ---------- views ----------
 function setupView() {
-  return `<div class="setup card">
-    <h1>💶 Finanças</h1>
-    <p class="muted small">Entra com o repo de dados e o teu token do GitHub. Fica só guardado neste dispositivo.</p>
-    <form data-form="login">
-      <label>Repo de dados (dono/nome)</label><input name="repo" placeholder="tomas/financas-dados" autocapitalize="off" autocomplete="off">
-      <label>Token GitHub (fine-grained, Contents: read/write)</label><input name="token" type="password" autocomplete="off">
-      <label>O teu nome</label><input name="who" placeholder="Tomás">
-      <p><button class="btn primary" style="width:100%" ${state.busy ? 'disabled' : ''}>${state.busy ? '<span class="spin"></span> A entrar…' : 'Entrar'}</button></p>
-    </form>
-  </div>`;
+  return `<div class="login">
+    <div class="login-hero"><div class="logo">€</div><h1>Finanças</h1><p>As contas a dois, num só sítio.</p></div>
+    <div class="card login-card">
+      <form data-form="login" autocomplete="off">
+        <label for="f-repo">Repo de dados</label>
+        <input id="f-repo" name="repo" value="tomasngomes23-glitch/financas-dados" placeholder="utilizador/financas-dados" autocapitalize="off" spellcheck="false">
+        <label for="f-token">Token do GitHub</label>
+        <input id="f-token" name="token" type="password" placeholder="github_pat_…" autocomplete="off">
+        <p class="hint">Precisa de <b>Contents · Read and write</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token ↗</a></p>
+        <label for="f-who">O teu nome</label>
+        <input id="f-who" name="who" placeholder="Ex.: Tomás">
+        <button class="btn primary block lg" style="margin-top:20px" ${state.busy ? 'disabled' : ''}>${state.busy ? '<span class="spin"></span> A entrar…' : 'Entrar'}</button>
+      </form>
+      <p class="fine">O token fica guardado apenas neste dispositivo.</p>
+    </div></div>`;
 }
 
 function shell() {
-  const tabs = [['resumo', '📊', 'Resumo'], ['mov', '🧾', 'Movimentos'], ['fixas', '🔁', 'Fixas'], ['def', '⚙️', 'Definições']];
-  let body = '';
-  if (!state.config) body = '<p class="muted" style="text-align:center;margin-top:40px"><span class="spin"></span> A carregar…</p>';
-  else body = ({ resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
-  return `<header class="top"><div class="title">💶 Finanças ${state.busy ? '<span class="spin"></span>' : ''}</div>
-      <div class="row"><span class="small muted">${esc(S.who)}</span><button class="btn icon" data-act="refresh" title="Atualizar">⟳</button></div></header>
-    ${body}
-    ${state.tab === 'mov' || state.tab === 'resumo' ? '<button class="fab" data-act="add" aria-label="Novo movimento">+</button>' : ''}
-    <nav class="tabs">${tabs.map(([k, i, l]) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}"><span>${i}</span>${l}</button>`).join('')}</nav>`;
+  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], ['fixas', 'repeat', 'Fixas'], ['def', 'sliders', 'Definições']];
+  const titles = { resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
+  const body = !state.config ? skeleton() : ({ resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
+  return `<header class="top">
+      <div class="who">${avatar(S.who, 'md')}<div><div class="hi">Olá, ${esc(S.who)}</div><h1 class="ttl">${titles[state.tab]}</h1></div></div>
+      <button class="icon-btn ${state.busy ? 'spinning' : ''}" data-act="refresh" aria-label="Atualizar">${ic('refresh')}</button>
+    </header>
+    <main>${body}</main>
+    ${state.config && (state.tab === 'mov' || state.tab === 'resumo') ? `<button class="fab" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}
+    <nav class="tabs" aria-label="Navegação">${tabs.map(([k, i, l]) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}" ${state.tab === k ? 'aria-current="page"' : ''}>${ic(i)}<span>${l}</span></button>`).join('')}</nav>`;
 }
 
-const monthNav = () => `<div class="monthnav"><button class="btn icon" data-act="prev">‹</button><div class="m">${monthLabel(state.month)}</div><button class="btn icon" data-act="next">›</button></div>`;
+const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="prev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="next" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
 const monthTx = () => state.months[state.month];
+
+function donut(items, total) {
+  let acc = 0;
+  const segs = items.map(([k, v]) => {
+    const p = v / total * 100;
+    const s = `<circle r="15.9155" cx="21" cy="21" fill="none" stroke="${colorOf(k)}" stroke-width="5" stroke-dasharray="${p} ${100 - p}" stroke-dashoffset="${25 - acc}"/>`;
+    acc += p; return s;
+  }).join('');
+  return `<svg viewBox="0 0 42 42" class="donut" role="img" aria-label="Despesas por secção"><circle r="15.9155" cx="21" cy="21" fill="none" stroke="var(--track)" stroke-width="5"/>${segs}<text x="21" y="20.3" text-anchor="middle" class="d-l">Total</text><text x="21" y="25.8" text-anchor="middle" class="d-v">${eur(total)}</text></svg>`;
+}
 
 function viewResumo() {
   const tx = monthTx();
-  if (!tx) { loadMonth(state.month).then(render); return monthNav() + '<p class="muted" style="text-align:center"><span class="spin"></span></p>'; }
+  if (!tx) { ensureMonth(state.month); return monthNav() + skeleton(); }
   const inc = sum(tx.filter(t => t.kind === 'receita')), expTx = tx.filter(t => t.kind !== 'receita'), exp = sum(expTx), bal = inc - exp;
+  const pct = inc ? Math.min(100, Math.round(exp / inc * 100)) : (exp ? 100 : 0);
   const group = (list, key) => { const m = {}; list.forEach(t => m[t[key] || '—'] = (m[t[key] || '—'] || 0) + t.amount); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  const hero = `<section class="hero">
+    <div class="hero-l">Saldo do mês</div>
+    <div class="hero-v ${bal < 0 ? 'neg' : ''}">${eur(bal)}</div>
+    <div class="hero-bar" role="img" aria-label="${pct}% das receitas gasto"><i style="width:${pct}%"></i></div>
+    <div class="hero-s">${inc ? `Gastaste ${pct}% do que recebeste` : (exp ? 'Sem receitas registadas neste mês' : 'Ainda sem movimentos')}</div>
+    <div class="hero-cols">
+      <div class="hc"><span class="hd in">${ic('arrowDown')}</span><div><small>Receitas</small><b>${eur(inc)}</b></div></div>
+      <div class="hc"><span class="hd out">${ic('arrowUp')}</span><div><small>Despesas</small><b>${eur(exp)}</b></div></div>
+    </div></section>`;
+  if (!tx.length) return monthNav() + hero + empty('inbox', 'Sem movimentos neste mês', 'Carrega no + para adicionar o primeiro, ou gera as despesas fixas no separador Fixas.');
+  if (exp <= 0) return monthNav() + hero;
   const bySec = group(expTx, 'section'), byType = group(expTx, 'type'), byWho = group(expTx, 'who');
-  const max = bySec[0]?.[1] || 1;
-  const colors = ['#0f766e', '#d97706', '#6366f1', '#db2777', '#0891b2'];
-  return `${monthNav()}
-  <div class="grid3">
-    <div class="stat"><span class="muted small">Receitas</span><b class="pos">${eur(inc)}</b></div>
-    <div class="stat"><span class="muted small">Despesas</span><b class="neg">${eur(exp)}</b></div>
-    <div class="stat"><span class="muted small">Saldo</span><b class="${bal < 0 ? 'neg' : 'pos'}">${eur(bal)}</b></div>
-  </div>
-  ${!tx.length ? '<p class="muted" style="text-align:center;margin-top:30px">Sem movimentos neste mês.</p>' : `
-  <h2>Por tipo</h2><div class="card">
-    <div class="split">${byType.map(([k, v], i) => `<i style="width:${v / exp * 100}%;background:${colors[i % 5]}"></i>`).join('')}</div>
-    ${byType.map(([k, v], i) => `<div class="row between small" style="margin-top:6px"><span><span style="color:${colors[i % 5]}">●</span> ${esc(k)}</span><span>${eur(v)} <span class="muted">(${Math.round(v / exp * 100)}%)</span></span></div>`).join('')}
-  </div>
-  <h2>Por secção</h2><div class="card">
-    ${bySec.map(([k, v]) => `<div style="margin-bottom:10px"><div class="row between"><span>${esc(k)}</span><b>${eur(v)}</b></div><div class="bar exp"><i style="width:${v / max * 100}%"></i></div></div>`).join('')}
-  </div>
-  <h2>Por pessoa</h2><div class="card">
-    ${byWho.map(([k, v]) => `<div class="row between" style="padding:3px 0"><span>${esc(k)}</span><b>${eur(v)}</b></div>`).join('')}
-  </div>`}`;
+  const whoMax = byWho[0]?.[1] || 1;
+  return `${monthNav()}${hero}
+  <section class="card"><div class="card-h"><h2>Fixas vs variáveis</h2></div>
+    <div class="split" role="img" aria-label="Distribuição por tipo">${byType.map(([k, v]) => `<i style="width:${v / exp * 100}%;background:${typeColor(k)}"></i>`).join('')}</div>
+    <div class="legend">${byType.map(([k, v]) => `<div class="lg"><span class="sw" style="--c:${typeColor(k)}"></span><span class="grow">${esc(k)}</span><b>${eur(v)}</b><span class="pc">${Math.round(v / exp * 100)}%</span></div>`).join('')}</div>
+  </section>
+  <section class="card"><div class="card-h"><h2>Por secção</h2></div>
+    <div class="sec-wrap">${donut(bySec, exp)}
+    <div class="legend grow">${bySec.map(([k, v]) => `<div class="lg"><span class="sw" style="--c:${colorOf(k)}"></span><span class="grow">${esc(k)}</span><b>${eur(v)}</b><span class="pc">${Math.round(v / exp * 100)}%</span></div>`).join('')}</div></div>
+  </section>
+  <section class="card"><div class="card-h"><h2>Por pessoa</h2></div>
+    ${byWho.map(([k, v]) => `<div class="person">${avatar(k)}<div class="grow"><div class="row between"><span>${esc(k)}</span><b class="num">${eur(v)}</b></div><div class="bar"><i style="width:${v / whoMax * 100}%;background:${colorOf(k)}"></i></div></div></div>`).join('')}
+  </section>`;
 }
 
 function viewMov() {
   const tx = monthTx();
-  if (!tx) { loadMonth(state.month).then(render); return monthNav() + '<p class="muted" style="text-align:center"><span class="spin"></span></p>'; }
+  if (!tx) { ensureMonth(state.month); return monthNav() + skeleton(); }
   const f = state.filter, c = state.config;
   const list = tx.filter(t => (!f.section || t.section === f.section) && (!f.type || t.type === f.type) &&
-    (!f.q || (t.description + ' ' + (t.notes || '') + ' ' + t.who).toLowerCase().includes(f.q.toLowerCase()))).slice().reverse();
-  const opt = (arr, sel, all) => `<option value="">${all}</option>` + arr.map(x => `<option ${x === sel ? 'selected' : ''}>${esc(x)}</option>`).join('');
+    (!f.q || (t.description + ' ' + (t.notes || '') + ' ' + t.who + ' ' + t.section).toLowerCase().includes(f.q.toLowerCase())));
+  const groups = {}; list.forEach(t => (groups[t.date] ||= []).push(t));
+  const days = Object.keys(groups).sort().reverse();
+  const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
+  const row = t => `<button type="button" class="tx" data-edit="${esc(t.id)}">
+      <span class="tico" style="--c:${colorOf(t.section)}">${esc(initial(t.section))}</span>
+      <span class="tmain"><span class="t">${esc(t.description || t.section)}</span><span class="tmeta">${esc(t.section)} · ${esc(t.type)} · ${esc(t.who)}</span></span>
+      <span class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${eur(t.amount)}</span></button>`;
   return `${monthNav()}
-  <div class="filters"><input data-filter="q" placeholder="Pesquisar…" value="${esc(f.q)}">
-    <select data-filter="section">${opt(c.sections, f.section, 'Secção')}</select>
-    <select data-filter="type">${opt(c.types, f.type, 'Tipo')}</select></div>
-  <div class="card" style="padding:4px 12px">
-    ${list.length ? list.map(t => `<div class="tx" data-edit="${esc(t.id)}">
-      <div class="d"><b>${t.date.slice(8)}</b>${new Date(t.date).toLocaleDateString('pt-PT', { month: 'short' })}</div>
-      <div class="grow"><div class="t">${esc(t.description || t.section)}</div>
-        <div class="small"><span class="tag ${t.type === 'Fixa' ? 'fixa' : ''}">${esc(t.type)}</span><span class="tag">${esc(t.section)}</span><span class="muted">${esc(t.who)}</span></div></div>
-      <div class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${eur(t.amount)}</div></div>`).join('')
-      : '<p class="muted" style="text-align:center">Nada para mostrar.</p>'}
-  </div>`;
+  <div class="search">${ic('search')}<input data-filter="q" placeholder="Pesquisar movimentos" value="${esc(f.q)}" aria-label="Pesquisar"></div>
+  <div class="pills"><select data-filter="section" aria-label="Secção">${opt(c.sections, f.section, 'Todas as secções')}</select>
+    <select data-filter="type" aria-label="Tipo">${opt(c.types, f.type, 'Todos os tipos')}</select></div>
+  ${days.length ? days.map(d => {
+    const net = sum(groups[d].filter(t => t.kind === 'receita')) - sum(groups[d].filter(t => t.kind !== 'receita'));
+    return `<div class="day-h"><span>${dayLabel(d)}</span><span class="${net > 0 ? 'pos' : ''}">${signedEur(net)}</span></div><div class="card list">${groups[d].map(row).join('')}</div>`;
+  }).join('') : empty('inbox', tx.length ? 'Nada encontrado' : 'Sem movimentos', tx.length ? 'Tenta limpar a pesquisa ou os filtros.' : 'Carrega no + para adicionar o primeiro.')}`;
 }
 
 function viewFixas() {
   const rec = state.config.recurring;
-  const tot = sum(rec.filter(r => r.kind !== 'receita'));
-  return `<div class="card"><div class="row between"><div><b>Despesas/receitas fixas</b><div class="small muted">Total mensal de despesas: ${eur(tot)}</div></div>
-    <button class="btn primary" data-act="addrec">+ Nova</button></div></div>
-    <div class="card" style="padding:4px 12px">
-    ${rec.length ? rec.map(r => `<div class="tx" data-editrec="${esc(r.id)}">
-      <div class="d"><b>${String(r.day).padStart(2, '0')}</b>dia</div>
-      <div class="grow"><div class="t">${esc(r.description)}</div><div class="small"><span class="tag">${esc(r.section)}</span><span class="muted">${esc(r.who || '')}</span></div></div>
-      <div class="amt ${r.kind === 'receita' ? 'pos' : ''}">${r.kind === 'receita' ? '+' : '−'}${eur(r.amount)}</div></div>`).join('')
-      : '<p class="muted" style="text-align:center">Ainda não há fixas (renda, internet, salário…).</p>'}
-    </div>
-    <button class="btn primary" style="width:100%" data-act="genrec" ${rec.length ? '' : 'disabled'}>Gerar fixas de ${monthLabel(state.month)}</button>
-    <p class="small muted">Só cria as que ainda não existem nesse mês — podes carregar as vezes que quiseres (também é seguro se a outra pessoa o fizer ao mesmo tempo).</p>
-    ${monthNav()}`;
+  const out = sum(rec.filter(r => r.kind !== 'receita')), inn = sum(rec.filter(r => r.kind === 'receita'));
+  return `<section class="card"><div class="row between">
+      <div><div class="k">Despesas fixas / mês</div><div class="big">${eur(out)}</div>${inn ? `<div class="small muted">Receitas fixas: <span class="pos">${eur(inn)}</span></div>` : ''}</div>
+      <button class="btn primary" data-act="addrec">${ic('plus')} Nova</button></div></section>
+    ${rec.length ? `<div class="card list">${rec.map(r => `<button type="button" class="tx" data-editrec="${esc(r.id)}">
+      <span class="tico day" style="--c:${colorOf(r.section)}"><b>${String(r.day).padStart(2, '0')}</b><small>dia</small></span>
+      <span class="tmain"><span class="t">${esc(r.description)}</span><span class="tmeta">${esc(r.section)}${r.who ? ' · ' + esc(r.who) : ''}</span></span>
+      <span class="amt ${r.kind === 'receita' ? 'pos' : ''}">${r.kind === 'receita' ? '+' : '−'}${eur(r.amount)}</span></button>`).join('')}</div>`
+      : empty('repeat', 'Ainda não há fixas', 'Adiciona a renda, internet, salário… e gera-as todos os meses com um toque.')}
+    <button class="btn primary block lg" data-act="genrec" ${rec.length ? '' : 'disabled'}>${ic('zap')} Gerar fixas de ${monthLabel(state.month)}</button>
+    <p class="fine">Só cria as que ainda não existem nesse mês — é seguro carregar mais do que uma vez.</p>
+    <div style="height:12px"></div>${monthNav()}`;
 }
 
-function chips(key) {
-  return `<div class="chips">${state.config[key].map((x, i) => `<span class="chip">${esc(x)}<button data-del="${key}:${i}" aria-label="Remover">×</button></span>`).join('')}</div>
-  <div class="row" style="margin-top:8px"><input data-newval="${key}" placeholder="Adicionar…"><button class="btn" data-addval="${key}">+</button></div>`;
+function chips(key, color) {
+  return `<div class="chips">${state.config[key].map((x, i) => `<span class="chip" style="--c:${color === 'who' ? colorOf(x) : colorOf(x)}"><i class="cdot"></i>${esc(x)}<button data-del="${key}:${i}" aria-label="Remover ${esc(x)}">${ic('x')}</button></span>`).join('')}</div>
+  <div class="addrow"><input data-newval="${key}" placeholder="Adicionar…" aria-label="Adicionar a ${key}"><button class="btn" data-addval="${key}" aria-label="Adicionar">${ic('plus')}</button></div>`;
 }
 function viewDef() {
-  return `<div class="card"><b>Secções</b><div class="small muted" style="margin-bottom:8px">Casa, Carro, Lazer…</div>${chips('sections')}</div>
-  <div class="card"><b>Tipos</b><div class="small muted" style="margin-bottom:8px">Fixa, Variável…</div>${chips('types')}</div>
-  <div class="card"><b>Pessoas</b><div class="small muted" style="margin-bottom:8px">Quem aparece nos movimentos</div>${chips('people')}</div>
-  <div class="card"><b>Backup / Importar</b><div class="small muted" style="margin-bottom:8px">Os dados já estão no git; isto serve para levar para outro lado ou carregar histórico.</div>
-    <div class="row"><button class="btn" data-act="export">⬇ Exportar tudo</button><label class="btn" style="margin:0;color:var(--text)">⬆ Importar<input type="file" accept=".json" data-import hidden></label></div></div>
-  <div class="card"><div class="small muted">Repo: <code>${esc(S.repo)}</code> · ramo <code>${esc(S.branch)}</code></div>
-    <p><button class="btn danger" data-act="logout">Terminar sessão</button></p></div>`;
+  const block = (icon, title, sub, inner) => `<section class="card"><div class="card-h"><h2>${ic(icon)} ${title}</h2></div><p class="small muted sub">${sub}</p>${inner}</section>`;
+  return `${block('grid', 'Secções', 'Casa, Carro, Lazer… onde gastas.', chips('sections'))}
+  ${block('tag', 'Tipos', 'Fixa, Variável, Pontual…', chips('types'))}
+  ${block('users', 'Pessoas', 'Quem aparece nos movimentos.', chips('people'))}
+  ${block('save', 'Backup e importação', 'Os dados já estão no git. Isto serve para levar para outro lado ou carregar histórico.',
+    `<div class="row wrap"><button class="btn" data-act="export">${ic('download')} Exportar tudo</button><label class="btn">${ic('upload')} Importar<input type="file" accept=".json" data-import hidden></label></div>`)}
+  <section class="card account">${avatar(S.who, 'md')}<div class="grow"><b>${esc(S.who)}</b><div class="small muted mono">${esc(S.repo)} · ${esc(S.branch)}</div></div>
+    <button class="btn danger" data-act="logout">${ic('logout')} Sair</button></section>`;
 }
 
-// ---------- modal ----------
+// ---------- modal (bottom sheet) ----------
 function modal(html) {
   let d = $('#dlg'); if (d) d.remove();
   d = document.createElement('dialog'); d.id = 'dlg'; d.innerHTML = html; document.body.appendChild(d);
   d.addEventListener('close', () => d.remove()); d.addEventListener('click', e => { if (e.target === d) d.close(); });
   d.showModal(); return d;
 }
-const sel = (name, arr, cur) => `<select name="${name}">${arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+const pick = (name, arr, cur) => `<input type="hidden" name="${name}" value="${esc(cur)}"><div class="picks" data-pick="${name}">${arr.map(x => `<button type="button" data-val="${esc(x)}" class="${x === cur ? 'on' : ''}" style="--c:${colorOf(x)}">${esc(x)}</button>`).join('')}</div>`;
+const segKind = kind => `<div class="seg" data-seg><button type="button" data-v="despesa" class="${kind !== 'receita' ? 'on neg-on' : ''}">${ic('arrowUp')} Despesa</button><button type="button" data-v="receita" class="${kind === 'receita' ? 'on' : ''}">${ic('arrowDown')} Receita</button></div>`;
+const sheetHead = t => `<div class="grab"></div><div class="sheet-h"><h3>${t}</h3><button type="button" class="icon-btn flat" data-act="close" aria-label="Fechar">${ic('x')}</button></div>`;
 
 function txForm(t) {
   const c = state.config, isNew = !t;
   t = t || { kind: 'despesa', date: state.month === ymOf(new Date()) ? todayStr() : state.month + '-01', section: c.sections[0], type: c.types[1] || c.types[0], who: S.who, amount: '' };
-  const d = modal(`<form data-form="tx"><h3>${isNew ? 'Novo movimento' : 'Editar movimento'}</h3>
+  return modal(`<form data-form="tx">${sheetHead(isNew ? 'Novo movimento' : 'Editar movimento')}
     <input type="hidden" name="kind" value="${t.kind}">
-    <label>Tipo</label><div class="seg" data-seg><button type="button" data-v="despesa" class="${t.kind !== 'receita' ? 'on neg-on' : ''}">Despesa</button><button type="button" data-v="receita" class="${t.kind === 'receita' ? 'on' : ''}">Receita</button></div>
-    <label>Valor (€)</label><input name="amount" inputmode="decimal" value="${t.amount}" required autofocus>
-    <label>Descrição</label><input name="description" value="${esc(t.description || '')}" placeholder="Continente, renda, gasolina…">
-    <div class="row"><div class="grow"><label>Data</label><input type="date" name="date" value="${t.date}" required></div>
-      <div class="grow"><label>Quem</label>${sel('who', [...new Set([...c.people, t.who])], t.who)}</div></div>
-    <div class="row"><div class="grow"><label>Secção</label>${sel('section', [...new Set([...c.sections, t.section])], t.section)}</div>
-      <div class="grow"><label>Tipo</label>${sel('type', [...new Set([...c.types, t.type])], t.type)}</div></div>
-    <label>Notas</label><textarea name="notes" rows="2">${esc(t.notes || '')}</textarea>
+    ${segKind(t.kind)}
+    <div class="amount-wrap"><span>€</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${t.amount}" required ${isNew ? 'autofocus' : ''} aria-label="Valor em euros"></div>
+    <label for="t-desc">Descrição</label><input id="t-desc" name="description" value="${esc(t.description || '')}" placeholder="Continente, renda, gasolina…">
+    <label for="t-date">Data</label><input id="t-date" type="date" name="date" value="${t.date}" required>
+    <label>Secção</label>${pick('section', [...new Set([...c.sections, t.section])], t.section)}
+    <label>Tipo</label>${pick('type', [...new Set([...c.types, t.type])], t.type)}
+    <label>Quem</label>${pick('who', [...new Set([...c.people, t.who])], t.who)}
+    <label for="t-notes">Notas</label><textarea id="t-notes" name="notes" rows="2" placeholder="Opcional">${esc(t.notes || '')}</textarea>
     <input type="hidden" name="id" value="${t.id || ''}"><input type="hidden" name="oldmonth" value="${t.date ? t.date.slice(0, 7) : ''}">
-    <div class="row between" style="margin-top:14px">${isNew ? '<span></span>' : '<button type="button" class="btn danger" data-act="deltx">Apagar</button>'}
-      <div class="row"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn primary">Guardar</button></div></div></form>`);
-  return d;
+    <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="deltx" aria-label="Apagar">${ic('trash')}</button>`}
+      <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
 }
 
 function recForm(r) {
   const c = state.config, isNew = !r;
   r = r || { kind: 'despesa', day: 1, section: c.sections[0], type: 'Fixa', who: S.who, amount: '' };
-  modal(`<form data-form="rec"><h3>${isNew ? 'Nova fixa' : 'Editar fixa'}</h3>
+  modal(`<form data-form="rec">${sheetHead(isNew ? 'Nova fixa' : 'Editar fixa')}
     <input type="hidden" name="kind" value="${r.kind}">
-    <label>Tipo</label><div class="seg" data-seg><button type="button" data-v="despesa" class="${r.kind !== 'receita' ? 'on neg-on' : ''}">Despesa</button><button type="button" data-v="receita" class="${r.kind === 'receita' ? 'on' : ''}">Receita</button></div>
-    <label>Descrição</label><input name="description" value="${esc(r.description || '')}" required placeholder="Renda, internet, salário…">
-    <div class="row"><div class="grow"><label>Valor (€)</label><input name="amount" inputmode="decimal" value="${r.amount}" required></div>
-      <div class="grow"><label>Dia do mês</label><input name="day" type="number" min="1" max="31" value="${r.day}" required></div></div>
-    <div class="row"><div class="grow"><label>Secção</label>${sel('section', [...new Set([...c.sections, r.section])], r.section)}</div>
-      <div class="grow"><label>Quem</label>${sel('who', [...new Set([...c.people, r.who])], r.who)}</div></div>
+    ${segKind(r.kind)}
+    <div class="amount-wrap"><span>€</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${r.amount}" required aria-label="Valor em euros"></div>
+    <label for="r-desc">Descrição</label><input id="r-desc" name="description" value="${esc(r.description || '')}" required placeholder="Renda, internet, salário…">
+    <label for="r-day">Dia do mês</label><input id="r-day" name="day" type="number" min="1" max="31" value="${r.day}" required>
+    <label>Secção</label>${pick('section', [...new Set([...c.sections, r.section])], r.section)}
+    <label>Quem</label>${pick('who', [...new Set([...c.people, r.who])], r.who)}
     <input type="hidden" name="id" value="${r.id || ''}">
-    <div class="row between" style="margin-top:14px">${isNew ? '<span></span>' : '<button type="button" class="btn danger" data-act="delrec">Apagar</button>'}
-      <div class="row"><button type="button" class="btn" data-act="close">Cancelar</button><button class="btn primary">Guardar</button></div></div></form>`);
+    <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="delrec" aria-label="Apagar">${ic('trash')}</button>`}
+      <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
 }
 
 // ---------- ações ----------
@@ -361,13 +434,17 @@ async function importFile(file) {
 
 // ---------- eventos ----------
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-seg] button');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-seg] button,[data-pick] button');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; return render(); }
   if (t.matches('[data-seg] button')) {
     const form = t.closest('form'); form.kind.value = t.dataset.v;
     t.parentNode.querySelectorAll('button').forEach(b => b.className = '');
     t.className = 'on' + (t.dataset.v === 'despesa' ? ' neg-on' : ''); return;
+  }
+  if (t.matches('[data-pick] button')) {
+    const form = t.closest('form'); form[t.parentNode.dataset.pick].value = t.dataset.val;
+    t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t)); return;
   }
   if (t.dataset.edit) { const x = monthTx().find(x => x.id === t.dataset.edit); return x && txForm(x); }
   if (t.dataset.editrec) return recForm(state.config.recurring.find(x => x.id === t.dataset.editrec));
