@@ -5,6 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
+const APP_VERSION = 'v5';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -400,7 +401,7 @@ function viewDef() {
   ${block('users', 'Pessoas', 'Quem aparece nos movimentos.', chips('people'))}
   ${block('save', 'Backup e importação', 'Os dados já estão no git. Isto serve para levar para outro lado ou carregar histórico.',
     `<div class="row wrap"><button class="btn" data-act="export">${ic('download')} Exportar tudo</button><label class="btn">${ic('upload')} Importar<input type="file" accept=".json" data-import hidden></label></div>`)}
-  <section class="card account">${avatar(S.who, 'md')}<div class="grow"><b>${esc(S.who)}</b><div class="small muted mono">${esc(S.repo)} · ${esc(S.branch)}</div></div>
+  <section class="card account">${avatar(S.who, 'md')}<div class="grow"><b>${esc(S.who)}</b><div class="small muted mono">${esc(S.repo)} · ${esc(S.branch)} · ${APP_VERSION}</div></div>
     <button class="btn danger" data-act="logout">${ic('logout')} Sair</button></section>`;
 }
 

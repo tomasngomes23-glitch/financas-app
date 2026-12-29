@@ -1,5 +1,5 @@
 // Service worker mínimo: guarda só a "casca" da app (nunca dados nem a API do GitHub).
-const CACHE = 'financas-shell-v4';
+const CACHE = 'financas-shell-v5';
 const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'manifest.json', 'icon.svg', 'fonts/inter.woff2'];
 
 self.addEventListener('install', e => {
@@ -15,7 +15,7 @@ self.addEventListener('fetch', e => {
   if (url.origin !== location.origin || e.request.method !== 'GET') return;
   // rede primeiro (para apanhar atualizações), cache como fallback offline
   e.respondWith(
-    fetch(e.request).then(r => {
+    fetch(e.request, { cache: 'no-cache' }).then(r => {
       const copy = r.clone();
       caches.open(CACHE).then(c => c.put(e.request, copy));
       return r;
