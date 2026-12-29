@@ -122,13 +122,17 @@ async function doLogin(form) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token || !who) return toast('Preenche tudo (repo no formato dono/nome)', true);
   S = { repo, token, who, branch: 'main' };
   await run(async () => {
-    const r = await api('');
-    if (!r.ok) { S = null; throw new Error(r.status === 404 || r.status === 401 ? 'Repo/token inválidos (ou token sem acesso a este repo)' : 'Erro GitHub ' + r.status); }
-    const j = await r.json();
-    if (!j.permissions?.push) { S = null; throw new Error('O token não tem permissão de escrita (Contents: Read and write)'); }
-    S.branch = j.default_branch || 'main';
-    localStorage.setItem(LS, JSON.stringify(S));
-    await loadConfig(); await loadMonth(state.month);
+    try {
+      let r;
+      try { r = await api(''); }
+      catch (e) { throw new Error('Sem ligação ao GitHub (api.github.com). Verifica a net, VPN/rede da empresa ou bloqueador de anúncios.'); }
+      if (!r.ok) throw new Error(r.status === 404 || r.status === 401 ? 'Repo/token inválidos (ou token sem acesso a este repo)' : 'Erro GitHub ' + r.status);
+      const j = await r.json();
+      if (!j.permissions?.push) throw new Error('O token não tem permissão de escrita (Contents: Read and write)');
+      S.branch = j.default_branch || 'main';
+      localStorage.setItem(LS, JSON.stringify(S));
+      await loadConfig(); await loadMonth(state.month);
+    } catch (e) { S = null; localStorage.removeItem(LS); throw e; } // volta sempre ao ecrã de login em caso de erro
   }, 'Sessão iniciada');
 }
 function logout() {
