@@ -1,6 +1,6 @@
 // Service worker mínimo: guarda só a "casca" da app (nunca dados nem a API do GitHub).
-const CACHE = 'financas-shell-v1';
-const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'manifest.json', 'icon.svg'];
+const CACHE = 'financas-shell-v2';
+const SHELL = ['./', 'index.html', 'app.js', 'style.css', 'manifest.json', 'icon.svg', 'fonts/inter.woff2'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(SHELL)));

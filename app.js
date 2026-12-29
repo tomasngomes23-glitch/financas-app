@@ -28,7 +28,7 @@ const DEFAULT_CONFIG = {
 // ---------- estado ----------
 const LS = 'financas.login';
 let S = JSON.parse(localStorage.getItem(LS) || 'null'); // {repo, branch, token, who}
-const state = { tab: 'resumo', month: ymOf(new Date()), config: null, months: {}, filter: { q: '', section: '', type: '' }, busy: 0 };
+const state = { tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: false, config: null, months: {}, filter: { q: '', section: '', type: '' }, busy: 0 };
 
 // ---------- GitHub API ----------
 const b64e = s => btoa(unescape(encodeURIComponent(s)));
@@ -185,7 +185,7 @@ const loadingM = new Set();
 function ensureMonth(m) {
   if (loadingM.has(m)) return;
   loadingM.add(m);
-  loadMonth(m).then(render).catch(e => toast(e.message || 'Erro a carregar', true)).finally(() => loadingM.delete(m));
+  loadMonth(m).then(() => { if ((state.tab === 'resumo' || state.tab === 'mov') && periodTx()) state.enter = true; render(); }).catch(e => toast(e.message || 'Erro a carregar', true)).finally(() => loadingM.delete(m));
 }
 
 // ---------- views ----------
@@ -215,13 +215,56 @@ function shell() {
       <div class="who">${avatar(S.who, 'md')}<div><div class="hi">Olá, ${esc(S.who)}</div><h1 class="ttl">${titles[state.tab]}</h1></div></div>
       <button class="icon-btn ${state.busy ? 'spinning' : ''}" data-act="refresh" aria-label="Atualizar">${ic('refresh')}</button>
     </header>
-    <main>${body}</main>
+    <main class="${state.enter ? 'enter' : ''}">${body}</main>
     ${state.config && (state.tab === 'mov' || state.tab === 'resumo') ? `<button class="fab" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}
     <nav class="tabs" aria-label="Navegação">${tabs.map(([k, i, l]) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}" ${state.tab === k ? 'aria-current="page"' : ''}>${ic(i)}<span>${l}</span></button>`).join('')}</nav>`;
 }
 
-const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="prev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="next" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
-const monthTx = () => state.months[state.month];
+const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="mprev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="mnext" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
+
+// ---------- período: semana / mês / ano / datas à escolha ----------
+const dstr = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const pd = s => new Date(s + 'T00:00:00');
+const addDays = (s, n) => { const d = pd(s); d.setDate(d.getDate() + n); return dstr(d); };
+const mondayOf = s => { const d = pd(s); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return dstr(d); };
+const lastDay = m => { const [y, mo] = m.split('-').map(Number); return dstr(new Date(y, mo, 0)); };
+const shortDate = s => pd(s).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short' });
+function periodRange() {
+  const p = state.period;
+  if (p.mode === 'week') { const from = p.weekStart || mondayOf(todayStr()), to = addDays(from, 6); return { from, to, label: `${shortDate(from)} – ${shortDate(to)}`, noun: 'semana' }; }
+  if (p.mode === 'year') return { from: `${p.year}-01-01`, to: `${p.year}-12-31`, label: String(p.year), noun: 'ano' };
+  if (p.mode === 'custom') { let from = p.from || `${state.month}-01`, to = p.to || lastDay(state.month); if (from > to) [from, to] = [to, from]; return { from, to, label: `${shortDate(from)} – ${shortDate(to)}`, noun: 'período' }; }
+  return { from: `${state.month}-01`, to: lastDay(state.month), label: monthLabel(state.month), noun: 'mês' };
+}
+function periodMonths(r) { const out = []; let m = r.from.slice(0, 7); const end = r.to.slice(0, 7); while (m <= end && out.length < 120) { out.push(m); m = shiftMonth(m, 1); } return out; }
+function periodTx() { // null enquanto faltam meses (e pede-os)
+  const r = periodRange(), ms = periodMonths(r), missing = ms.filter(m => !state.months[m]);
+  if (missing.length) { missing.forEach(ensureMonth); return null; }
+  return ms.flatMap(m => state.months[m]).filter(t => t.date >= r.from && t.date <= r.to);
+}
+const anyTx = () => Object.values(state.months).flat();
+function periodBar() {
+  const p = state.period, r = periodRange();
+  const modes = [['week', 'Semana'], ['month', 'Mês'], ['year', 'Ano'], ['custom', 'Datas']];
+  return `<div class="periods" role="tablist" aria-label="Período">${modes.map(([k, l]) => `<button class="${p.mode === k ? 'on' : ''}" data-pmode="${k}" role="tab" aria-selected="${p.mode === k}">${l}</button>`).join('')}</div>
+  ${p.mode === 'custom'
+    ? `<div class="daterange"><div><label for="d-from">De</label><input id="d-from" type="date" value="${r.from}" data-prange="from"></div><div><label for="d-to">Até</label><input id="d-to" type="date" value="${r.to}" data-prange="to"></div></div>`
+    : `<div class="monthnav"><button class="icon-btn flat" data-act="prev" aria-label="Anterior">${ic('chevL')}</button><div class="m">${esc(r.label)}</div><button class="icon-btn flat" data-act="next" aria-label="Seguinte">${ic('chevR')}</button></div>`}`;
+}
+
+function evoChart(tx, r) {
+  const days = Math.round((pd(r.to) - pd(r.from)) / 864e5) + 1, byMonth = days > 62;
+  const keys = byMonth ? periodMonths(r) : Array.from({ length: days }, (_, i) => addDays(r.from, i));
+  const vals = Object.fromEntries(keys.map(k => [k, 0]));
+  tx.filter(t => t.kind !== 'receita').forEach(t => { vals[byMonth ? t.date.slice(0, 7) : t.date] += t.amount; });
+  const arr = keys.map(k => vals[k]), max = Math.max(...arr, 1), n = keys.length;
+  const lab = k => byMonth ? cap1(new Date(k + '-01T00:00:00').toLocaleDateString('pt-PT', { month: 'short' })) : shortDate(k);
+  const bars = keys.map((k, i) => `<i class="eb ${arr[i] === max ? 'mx' : ''}" style="height:${arr[i] ? Math.max(arr[i] / max * 100, 4) : 2}%" title="${esc(lab(k))}: ${eur(arr[i])}"></i>`).join('');
+  const avg = sum(arr, x => x) / (byMonth ? n : days);
+  return `<section class="card"><div class="card-h"><h2>${byMonth ? 'Gastos por mês' : 'Gastos por dia'}</h2><span class="small muted">média ${eur(avg)}/${byMonth ? 'mês' : 'dia'}</span></div>
+    <div class="evo ${n <= 12 ? 'few' : ''}" role="img" aria-label="Evolução das despesas">${bars}</div>
+    <div class="evo-l"><span>${lab(keys[0])}</span><span>máx. ${eur(max)}</span><span>${lab(keys[n - 1])}</span></div></section>`;
+}
 
 function donut(items, total) {
   let acc = 0;
@@ -234,25 +277,25 @@ function donut(items, total) {
 }
 
 function viewResumo() {
-  const tx = monthTx();
-  if (!tx) { ensureMonth(state.month); return monthNav() + skeleton(); }
+  const r = periodRange(), tx = periodTx();
+  if (!tx) return periodBar() + skeleton();
   const inc = sum(tx.filter(t => t.kind === 'receita')), expTx = tx.filter(t => t.kind !== 'receita'), exp = sum(expTx), bal = inc - exp;
   const pct = inc ? Math.min(100, Math.round(exp / inc * 100)) : (exp ? 100 : 0);
   const group = (list, key) => { const m = {}; list.forEach(t => m[t[key] || '—'] = (m[t[key] || '—'] || 0) + t.amount); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const hero = `<section class="hero">
-    <div class="hero-l">Saldo do mês</div>
-    <div class="hero-v ${bal < 0 ? 'neg' : ''}">${eur(bal)}</div>
+    <div class="hero-l">Saldo ${r.noun === 'mês' || r.noun === 'ano' ? 'do ' + r.noun : r.noun === 'semana' ? 'da semana' : 'do período'}</div>
+    <div class="hero-v ${bal < 0 ? 'neg' : ''}" data-v="${bal}">${eur(bal)}</div>
     <div class="hero-bar" role="img" aria-label="${pct}% das receitas gasto"><i style="width:${pct}%"></i></div>
-    <div class="hero-s">${inc ? `Gastaste ${pct}% do que recebeste` : (exp ? 'Sem receitas registadas neste mês' : 'Ainda sem movimentos')}</div>
+    <div class="hero-s">${inc ? `Gastaste ${pct}% do que recebeste` : (exp ? 'Sem receitas registadas neste período' : 'Ainda sem movimentos')}</div>
     <div class="hero-cols">
       <div class="hc"><span class="hd in">${ic('arrowDown')}</span><div><small>Receitas</small><b>${eur(inc)}</b></div></div>
       <div class="hc"><span class="hd out">${ic('arrowUp')}</span><div><small>Despesas</small><b>${eur(exp)}</b></div></div>
     </div></section>`;
-  if (!tx.length) return monthNav() + hero + empty('inbox', 'Sem movimentos neste mês', 'Carrega no + para adicionar o primeiro, ou gera as despesas fixas no separador Fixas.');
-  if (exp <= 0) return monthNav() + hero;
+  if (!tx.length) return periodBar() + hero + empty('inbox', 'Sem movimentos neste período', 'Carrega no + para adicionar o primeiro, ou gera as despesas fixas no separador Fixas.');
+  if (exp <= 0) return periodBar() + hero;
   const bySec = group(expTx, 'section'), byType = group(expTx, 'type'), byWho = group(expTx, 'who');
   const whoMax = byWho[0]?.[1] || 1;
-  return `${monthNav()}${hero}
+  return `${periodBar()}${hero}${evoChart(tx, r)}
   <section class="card"><div class="card-h"><h2>Fixas vs variáveis</h2></div>
     <div class="split" role="img" aria-label="Distribuição por tipo">${byType.map(([k, v]) => `<i style="width:${v / exp * 100}%;background:${typeColor(k)}"></i>`).join('')}</div>
     <div class="legend">${byType.map(([k, v]) => `<div class="lg"><span class="sw" style="--c:${typeColor(k)}"></span><span class="grow">${esc(k)}</span><b>${eur(v)}</b><span class="pc">${Math.round(v / exp * 100)}%</span></div>`).join('')}</div>
@@ -267,8 +310,8 @@ function viewResumo() {
 }
 
 function viewMov() {
-  const tx = monthTx();
-  if (!tx) { ensureMonth(state.month); return monthNav() + skeleton(); }
+  const tx = periodTx();
+  if (!tx) return periodBar() + skeleton();
   const f = state.filter, c = state.config;
   const list = tx.filter(t => (!f.section || t.section === f.section) && (!f.type || t.type === f.type) &&
     (!f.q || (t.description + ' ' + (t.notes || '') + ' ' + t.who + ' ' + t.section).toLowerCase().includes(f.q.toLowerCase())));
@@ -279,10 +322,12 @@ function viewMov() {
       <span class="tico" style="--c:${colorOf(t.section)}">${esc(initial(t.section))}</span>
       <span class="tmain"><span class="t">${esc(t.description || t.section)}</span><span class="tmeta">${esc(t.section)} · ${esc(t.type)} · ${esc(t.who)}</span></span>
       <span class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${eur(t.amount)}</span></button>`;
-  return `${monthNav()}
+  const sIn = sum(list.filter(t => t.kind === 'receita')), sOut = sum(list.filter(t => t.kind !== 'receita'));
+  return `${periodBar()}
   <div class="search">${ic('search')}<input data-filter="q" placeholder="Pesquisar movimentos" value="${esc(f.q)}" aria-label="Pesquisar"></div>
   <div class="pills"><select data-filter="section" aria-label="Secção">${opt(c.sections, f.section, 'Todas as secções')}</select>
     <select data-filter="type" aria-label="Tipo">${opt(c.types, f.type, 'Todos os tipos')}</select></div>
+  <div class="sumline"><span>${list.length} movimento${list.length === 1 ? '' : 's'}</span><span><b class="neg">−${eur(sOut)}</b> <b class="pos">+${eur(sIn)}</b></span></div>
   ${days.length ? days.map(d => {
     const net = sum(groups[d].filter(t => t.kind === 'receita')) - sum(groups[d].filter(t => t.kind !== 'receita'));
     return `<div class="day-h"><span>${dayLabel(d)}</span><span class="${net > 0 ? 'pos' : ''}">${signedEur(net)}</span></div><div class="card list">${groups[d].map(row).join('')}</div>`;
@@ -434,9 +479,9 @@ async function importFile(file) {
 
 // ---------- eventos ----------
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-seg] button,[data-pick] button');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-seg] button,[data-pick] button,[data-pmode]');
   if (!t) return;
-  if (t.dataset.tab) { state.tab = t.dataset.tab; return render(); }
+  if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
     const form = t.closest('form'); form.kind.value = t.dataset.v;
     t.parentNode.querySelectorAll('button').forEach(b => b.className = '');
@@ -446,15 +491,30 @@ document.addEventListener('click', e => {
     const form = t.closest('form'); form[t.parentNode.dataset.pick].value = t.dataset.val;
     t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t)); return;
   }
-  if (t.dataset.edit) { const x = monthTx().find(x => x.id === t.dataset.edit); return x && txForm(x); }
+  if (t.dataset.pmode) {
+    const p = state.period, prev = periodRange(), td = todayStr(); p.mode = t.dataset.pmode;
+    if (p.mode === 'week') p.weekStart = mondayOf(td >= prev.from && td <= prev.to ? td : prev.from);
+    if (p.mode === 'year') p.year = +prev.from.slice(0, 4);
+    if (p.mode === 'custom') { p.from = prev.from; p.to = prev.to; }
+    if (p.mode === 'month') state.month = prev.from.slice(0, 7);
+    state.enter = true; return render();
+  }
+  if (t.dataset.edit) { const x = anyTx().find(x => x.id === t.dataset.edit); return x && txForm(x); }
   if (t.dataset.editrec) return recForm(state.config.recurring.find(x => x.id === t.dataset.editrec));
   if (t.dataset.del) { const [k, i] = t.dataset.del.split(':'); const v = state.config[k][+i]; if (!confirm(`Remover "${v}"? (os movimentos antigos mantêm o valor)`)) return;
     return run(() => mutateConfig(c => { c[k] = c[k].filter(x => x !== v); }, `remove ${v}`)); }
   if (t.dataset.addval) { const k = t.dataset.addval, inp = $(`[data-newval="${k}"]`), v = inp.value.trim(); if (!v) return;
     return run(() => mutateConfig(c => { if (!c[k].includes(v)) c[k].push(v); }, `adiciona ${v}`)); }
   switch (t.dataset.act) {
-    case 'prev': state.month = shiftMonth(state.month, -1); return render();
-    case 'next': state.month = shiftMonth(state.month, 1); return render();
+    case 'mprev': state.month = shiftMonth(state.month, -1); return render();
+    case 'mnext': state.month = shiftMonth(state.month, 1); return render();
+    case 'prev': case 'next': {
+      const d = t.dataset.act === 'prev' ? -1 : 1, p = state.period;
+      if (p.mode === 'week') p.weekStart = addDays(periodRange().from, 7 * d);
+      else if (p.mode === 'year') p.year += d;
+      else state.month = shiftMonth(state.month, d);
+      state.enter = true; return render();
+    }
     case 'add': return txForm();
     case 'addrec': return recForm();
     case 'refresh': state.months = {}; return refresh();
@@ -476,14 +536,22 @@ document.addEventListener('input', e => {
   state.filter[k] = e.target.value; const pos = e.target.selectionStart; render();
   const el = $(`[data-filter="${k}"]`); if (el && k === 'q') { el.focus(); el.setSelectionRange(pos, pos); }
 });
-document.addEventListener('change', e => { if (e.target.matches('[data-import]') && e.target.files[0]) { importFile(e.target.files[0]); e.target.value = ''; } });
+document.addEventListener('change', e => {
+  if (e.target.dataset.prange) { state.period[e.target.dataset.prange] = e.target.value; return render(); } if (e.target.matches('[data-import]') && e.target.files[0]) { importFile(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S && state.config && !state.busy) { state.months = {}; refresh(); } });
 
 // ---------- arranque ----------
+function countUp() {
+  const el = $('.hero-v'); if (!el || matchMedia('(prefers-reduced-motion:reduce)').matches) return;
+  const to = +el.dataset.v, t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0) / 650); el.textContent = eur(to * (1 - Math.pow(1 - k, 3))); if (k < 1 && el.isConnected) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+}
 function render() {
-  const keep = document.activeElement?.matches?.('[data-filter]') || document.activeElement?.closest?.('dialog');
-  if (keep && document.activeElement.closest('dialog')) return; // não mexe enquanto há modal aberto
+  if (document.activeElement?.closest?.('dialog')) return; // não mexe enquanto há modal aberto
+  const enter = state.enter;
   $('#app').innerHTML = S ? shell() : setupView();
+  if (enter) { state.enter = false; countUp(); }
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
 render();
