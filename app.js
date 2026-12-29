@@ -8,27 +8,53 @@
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const eur = n => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: 'EUR' }).format(n || 0);
+const money = (n, cur) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: cur || 'EUR' }).format(n || 0);
+const eur = n => money(n, viewCur()); // formata na moeda de visualização (usar só com valores já convertidos)
 const ymOf = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
 const shiftMonth = (m, n) => { const [y, mo] = m.split('-').map(Number); return ymOf(new Date(y, mo - 1 + n, 1)); };
 const cap1 = s => s.charAt(0).toUpperCase() + s.slice(1);
 const monthLabel = m => { const [y, mo] = m.split('-').map(Number); return cap1(new Date(y, mo - 1, 1).toLocaleDateString('pt-PT', { month: 'long', year: 'numeric' })); };
 const todayStr = () => { const d = new Date(); return `${ymOf(d)}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
-const sum = (arr, f = x => x.amount) => arr.reduce((a, x) => a + (+f(x) || 0), 0);
+const sum = (arr, f = x => conv(x)) => arr.reduce((a, x) => a + (+f(x) || 0), 0);
 const parseAmount = s => parseFloat(String(s).replace(',', '.')) || 0;
 
 const DEFAULT_CONFIG = {
   people: [],
   sections: ['Casa', 'Alimentação', 'Transportes', 'Saúde', 'Lazer', 'Subscrições', 'Poupança', 'Outros', 'Salário'],
   types: ['Fixa', 'Variável', 'Pontual'],
-  recurring: []
+  recurring: [],
+  currencies: ['EUR'],
+  rates: {} // taxas manuais: unidades da moeda por 1 EUR
 };
 
 // ---------- estado ----------
 const LS = 'financas.login';
 let S = JSON.parse(localStorage.getItem(LS) || 'null'); // {repo, branch, token, who}
-const state = { tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: false, config: null, months: {}, filter: { q: '', section: '', type: '' }, busy: 0 };
+const state = { tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: false, config: null, months: {}, filter: { q: '', section: '', type: '' }, busy: 0, missingRate: new Set() };
+
+// ---------- moedas & câmbio ----------
+const LSV = 'financas.view', LSR = 'financas.rates', LSL = 'financas.lastcur';
+let fx = JSON.parse(localStorage.getItem(LSR) || 'null') || { t: 0, perEUR: {} }; // cache das taxas automáticas
+const rateOf = c => c === 'EUR' ? 1 : (+state.config?.rates?.[c] > 0 ? +state.config.rates[c] : fx.perEUR[c]); // unidades por 1 EUR
+const autoRate = c => fx.perEUR[c];
+function viewCur() { const cs = state.config?.currencies || ['EUR'], v = localStorage.getItem(LSV); return cs.includes(v) ? v : cs[0]; }
+function convert(a, from, to) {
+  from ||= 'EUR'; if (from === to) return a;
+  const rf = rateOf(from), rt = rateOf(to);
+  if (!rf || !rt) { state.missingRate.add(!rf ? from : to); return a; }
+  return a / rf * rt;
+}
+const conv = t => convert(+t.amount || 0, t.currency, viewCur());
+async function loadRates() {
+  if (Date.now() - fx.t < 12 * 3600e3 && Object.keys(fx.perEUR).length) return;
+  try {
+    const r = await fetch('https://api.frankfurter.dev/v1/latest?base=EUR');
+    if (!r.ok) throw 0;
+    fx = { t: Date.now(), perEUR: (await r.json()).rates || {} };
+    localStorage.setItem(LSR, JSON.stringify(fx));
+  } catch { /* sem rede para câmbios: usa cache/manuais */ }
+}
 
 // ---------- GitHub API ----------
 const b64e = s => btoa(unescape(encodeURIComponent(s)));
@@ -114,7 +140,7 @@ async function loadMonth(m) {
   const r = await readFile(`data/${m}.json`);
   state.months[m] = r ? (r.data.transactions || []) : [];
 }
-const refresh = () => run(async () => { await loadConfig(); await loadMonth(state.month); });
+const refresh = () => run(async () => { await loadConfig(); await loadRates(); await loadMonth(state.month); });
 
 // ---------- login ----------
 async function doLogin(form) {
@@ -132,7 +158,7 @@ async function doLogin(form) {
       if (!j.permissions?.push) throw new Error('O token não tem permissão de escrita (Contents: Read and write)');
       S.branch = j.default_branch || 'main';
       localStorage.setItem(LS, JSON.stringify(S));
-      await loadConfig(); await loadMonth(state.month);
+      await loadConfig(); await loadRates(); await loadMonth(state.month);
     } catch (e) { S = null; localStorage.removeItem(LS); throw e; } // volta sempre ao ecrã de login em caso de erro
   }, 'Sessão iniciada');
 }
@@ -164,7 +190,8 @@ const ICONS = {
   grid: '<rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/>',
   tag: '<path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0L3 13V3h10l7.6 7.6a2 2 0 0 1 0 2.8z"/><path d="M7.5 7.5h.01"/>',
   save: '<path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/>',
-  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>'
+  zap: '<path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>',
+  coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>'
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
 const PALETTE = ['#0d9488', '#6366f1', '#f59e0b', '#ec4899', '#0ea5e9', '#84cc16', '#8b5cf6', '#f97316', '#14b8a6', '#ef4444'];
@@ -210,11 +237,14 @@ function setupView() {
 function shell() {
   const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], ['fixas', 'repeat', 'Fixas'], ['def', 'sliders', 'Definições']];
   const titles = { resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
+  state.missingRate.clear();
   const body = !state.config ? skeleton() : ({ resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
   return `<header class="top">
       <div class="who">${avatar(S.who, 'md')}<div><div class="hi">Olá, ${esc(S.who)}</div><h1 class="ttl">${titles[state.tab]}</h1></div></div>
-      <button class="icon-btn ${state.busy ? 'spinning' : ''}" data-act="refresh" aria-label="Atualizar">${ic('refresh')}</button>
+      <div class="row" style="gap:8px">${state.config?.currencies.length > 1 ? `<select class="cur" data-viewcur aria-label="Moeda de visualização">${state.config.currencies.map(c => `<option ${c === viewCur() ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
+      <button class="icon-btn ${state.busy ? 'spinning' : ''}" data-act="refresh" aria-label="Atualizar">${ic('refresh')}</button></div>
     </header>
+    ${state.missingRate.size ? `<div class="warn">${ic('zap')}<span>Sem taxa de câmbio para <b>${[...state.missingRate].map(esc).join(', ')}</b> — os totais podem estar errados. Define-a em Definições › Moedas.</span></div>` : ''}
     <main class="${state.enter ? 'enter' : ''}">${body}</main>
     ${state.config && (state.tab === 'mov' || state.tab === 'resumo') ? `<button class="fab" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}
     <nav class="tabs" aria-label="Navegação">${tabs.map(([k, i, l]) => `<button class="${state.tab === k ? 'on' : ''}" data-tab="${k}" ${state.tab === k ? 'aria-current="page"' : ''}>${ic(i)}<span>${l}</span></button>`).join('')}</nav>`;
@@ -256,7 +286,7 @@ function evoChart(tx, r) {
   const days = Math.round((pd(r.to) - pd(r.from)) / 864e5) + 1, byMonth = days > 62;
   const keys = byMonth ? periodMonths(r) : Array.from({ length: days }, (_, i) => addDays(r.from, i));
   const vals = Object.fromEntries(keys.map(k => [k, 0]));
-  tx.filter(t => t.kind !== 'receita').forEach(t => { vals[byMonth ? t.date.slice(0, 7) : t.date] += t.amount; });
+  tx.filter(t => t.kind !== 'receita').forEach(t => { vals[byMonth ? t.date.slice(0, 7) : t.date] += conv(t); });
   const arr = keys.map(k => vals[k]), max = Math.max(...arr, 1), n = keys.length;
   const lab = k => byMonth ? cap1(new Date(k + '-01T00:00:00').toLocaleDateString('pt-PT', { month: 'short' })) : shortDate(k);
   const bars = keys.map((k, i) => `<i class="eb ${arr[i] === max ? 'mx' : ''}" style="height:${arr[i] ? Math.max(arr[i] / max * 100, 4) : 2}%" title="${esc(lab(k))}: ${eur(arr[i])}"></i>`).join('');
@@ -281,7 +311,7 @@ function viewResumo() {
   if (!tx) return periodBar() + skeleton();
   const inc = sum(tx.filter(t => t.kind === 'receita')), expTx = tx.filter(t => t.kind !== 'receita'), exp = sum(expTx), bal = inc - exp;
   const pct = inc ? Math.min(100, Math.round(exp / inc * 100)) : (exp ? 100 : 0);
-  const group = (list, key) => { const m = {}; list.forEach(t => m[t[key] || '—'] = (m[t[key] || '—'] || 0) + t.amount); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
+  const group = (list, key) => { const m = {}; list.forEach(t => m[t[key] || '—'] = (m[t[key] || '—'] || 0) + conv(t)); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const hero = `<section class="hero">
     <div class="hero-l">Saldo ${r.noun === 'mês' || r.noun === 'ano' ? 'do ' + r.noun : r.noun === 'semana' ? 'da semana' : 'do período'}</div>
     <div class="hero-v ${bal < 0 ? 'neg' : ''}" data-v="${bal}">${eur(bal)}</div>
@@ -321,7 +351,7 @@ function viewMov() {
   const row = t => `<button type="button" class="tx" data-edit="${esc(t.id)}">
       <span class="tico" style="--c:${colorOf(t.section)}">${esc(initial(t.section))}</span>
       <span class="tmain"><span class="t">${esc(t.description || t.section)}</span><span class="tmeta">${esc(t.section)} · ${esc(t.type)} · ${esc(t.who)}</span></span>
-      <span class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${eur(t.amount)}</span></button>`;
+      <span class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${money(t.amount, t.currency)}${(t.currency || 'EUR') !== viewCur() ? `<small class="conv">≈ ${eur(conv(t))}</small>` : ''}</span></button>`;
   const sIn = sum(list.filter(t => t.kind === 'receita')), sOut = sum(list.filter(t => t.kind !== 'receita'));
   return `${periodBar()}
   <div class="search">${ic('search')}<input data-filter="q" placeholder="Pesquisar movimentos" value="${esc(f.q)}" aria-label="Pesquisar"></div>
@@ -343,7 +373,7 @@ function viewFixas() {
     ${rec.length ? `<div class="card list">${rec.map(r => `<button type="button" class="tx" data-editrec="${esc(r.id)}">
       <span class="tico day" style="--c:${colorOf(r.section)}"><b>${String(r.day).padStart(2, '0')}</b><small>dia</small></span>
       <span class="tmain"><span class="t">${esc(r.description)}</span><span class="tmeta">${esc(r.section)}${r.who ? ' · ' + esc(r.who) : ''}</span></span>
-      <span class="amt ${r.kind === 'receita' ? 'pos' : ''}">${r.kind === 'receita' ? '+' : '−'}${eur(r.amount)}</span></button>`).join('')}</div>`
+      <span class="amt ${r.kind === 'receita' ? 'pos' : ''}">${r.kind === 'receita' ? '+' : '−'}${money(r.amount, r.currency)}${(r.currency || 'EUR') !== viewCur() ? `<small class="conv">≈ ${eur(conv(r))}</small>` : ''}</span></button>`).join('')}</div>`
       : empty('repeat', 'Ainda não há fixas', 'Adiciona a renda, internet, salário… e gera-as todos os meses com um toque.')}
     <button class="btn primary block lg" data-act="genrec" ${rec.length ? '' : 'disabled'}>${ic('zap')} Gerar fixas de ${monthLabel(state.month)}</button>
     <p class="fine">Só cria as que ainda não existem nesse mês — é seguro carregar mais do que uma vez.</p>
@@ -354,10 +384,18 @@ function chips(key, color) {
   return `<div class="chips">${state.config[key].map((x, i) => `<span class="chip" style="--c:${color === 'who' ? colorOf(x) : colorOf(x)}"><i class="cdot"></i>${esc(x)}<button data-del="${key}:${i}" aria-label="Remover ${esc(x)}">${ic('x')}</button></span>`).join('')}</div>
   <div class="addrow"><input data-newval="${key}" placeholder="Adicionar…" aria-label="Adicionar a ${key}"><button class="btn" data-addval="${key}" aria-label="Adicionar">${ic('plus')}</button></div>`;
 }
+function ratesBlock() {
+  const others = state.config.currencies.filter(c => c !== 'EUR');
+  if (!others.length) return '';
+  const nf = new Intl.NumberFormat('pt-PT', { maximumFractionDigits: 4 });
+  return `<div class="rates"><div class="small muted" style="margin:14px 0 4px">Câmbio (opcional — vazio usa a taxa automática do BCE)</div>${others.map(c => `<div class="rate"><span class="muted">1 EUR =</span>
+    <input data-rate="${esc(c)}" inputmode="decimal" aria-label="Taxa ${esc(c)}" placeholder="${autoRate(c) ? nf.format(autoRate(c)) : 'indisponível'}" value="${state.config.rates?.[c] ? esc(state.config.rates[c]) : ''}"><b>${esc(c)}</b></div>`).join('')}</div>`;
+}
 function viewDef() {
   const block = (icon, title, sub, inner) => `<section class="card"><div class="card-h"><h2>${ic(icon)} ${title}</h2></div><p class="small muted sub">${sub}</p>${inner}</section>`;
   return `${block('grid', 'Secções', 'Casa, Carro, Lazer… onde gastas.', chips('sections'))}
   ${block('tag', 'Tipos', 'Fixa, Variável, Pontual…', chips('types'))}
+  ${block('coins', 'Moedas', 'As moedas que usas ao registar (EUR, SEK…). Os totais são convertidos para a que escolheres no topo.', chips('currencies') + ratesBlock())}
   ${block('users', 'Pessoas', 'Quem aparece nos movimentos.', chips('people'))}
   ${block('save', 'Backup e importação', 'Os dados já estão no git. Isto serve para levar para outro lado ou carregar histórico.',
     `<div class="row wrap"><button class="btn" data-act="export">${ic('download')} Exportar tudo</button><label class="btn">${ic('upload')} Importar<input type="file" accept=".json" data-import hidden></label></div>`)}
@@ -373,16 +411,22 @@ function modal(html) {
   d.showModal(); return d;
 }
 const pick = (name, arr, cur) => `<input type="hidden" name="${name}" value="${esc(cur)}"><div class="picks" data-pick="${name}">${arr.map(x => `<button type="button" data-val="${esc(x)}" class="${x === cur ? 'on' : ''}" style="--c:${colorOf(x)}">${esc(x)}</button>`).join('')}</div>`;
+const sym = c => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: c }).formatToParts(0).find(p => p.type === 'currency').value;
+const defaultCur = () => { const l = localStorage.getItem(LSL); return state.config.currencies.includes(l) ? l : state.config.currencies[0]; };
+const curField = cur => (state.config.currencies.length > 1 || cur !== state.config.currencies[0])
+  ? `<label>Moeda</label>${pick('currency', [...new Set([...state.config.currencies, cur])], cur)}`
+  : `<input type="hidden" name="currency" value="${esc(cur)}">`;
 const segKind = kind => `<div class="seg" data-seg><button type="button" data-v="despesa" class="${kind !== 'receita' ? 'on neg-on' : ''}">${ic('arrowUp')} Despesa</button><button type="button" data-v="receita" class="${kind === 'receita' ? 'on' : ''}">${ic('arrowDown')} Receita</button></div>`;
 const sheetHead = t => `<div class="grab"></div><div class="sheet-h"><h3>${t}</h3><button type="button" class="icon-btn flat" data-act="close" aria-label="Fechar">${ic('x')}</button></div>`;
 
 function txForm(t) {
   const c = state.config, isNew = !t;
-  t = t || { kind: 'despesa', date: state.month === ymOf(new Date()) ? todayStr() : state.month + '-01', section: c.sections[0], type: c.types[1] || c.types[0], who: S.who, amount: '' };
+  t = t || { kind: 'despesa', date: state.month === ymOf(new Date()) ? todayStr() : state.month + '-01', section: c.sections[0], type: c.types[1] || c.types[0], who: S.who, amount: '', currency: defaultCur() };
   return modal(`<form data-form="tx">${sheetHead(isNew ? 'Novo movimento' : 'Editar movimento')}
     <input type="hidden" name="kind" value="${t.kind}">
     ${segKind(t.kind)}
-    <div class="amount-wrap"><span>€</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${t.amount}" required ${isNew ? 'autofocus' : ''} aria-label="Valor em euros"></div>
+    <div class="amount-wrap"><span class="cursym">${sym(t.currency || 'EUR')}</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${t.amount}" required ${isNew ? 'autofocus' : ''} aria-label="Valor"></div>
+    ${curField(t.currency || 'EUR')}
     <label for="t-desc">Descrição</label><input id="t-desc" name="description" value="${esc(t.description || '')}" placeholder="Continente, renda, gasolina…">
     <label for="t-date">Data</label><input id="t-date" type="date" name="date" value="${t.date}" required>
     <label>Secção</label>${pick('section', [...new Set([...c.sections, t.section])], t.section)}
@@ -396,11 +440,12 @@ function txForm(t) {
 
 function recForm(r) {
   const c = state.config, isNew = !r;
-  r = r || { kind: 'despesa', day: 1, section: c.sections[0], type: 'Fixa', who: S.who, amount: '' };
+  r = r || { kind: 'despesa', day: 1, section: c.sections[0], type: 'Fixa', who: S.who, amount: '', currency: defaultCur() };
   modal(`<form data-form="rec">${sheetHead(isNew ? 'Nova fixa' : 'Editar fixa')}
     <input type="hidden" name="kind" value="${r.kind}">
     ${segKind(r.kind)}
-    <div class="amount-wrap"><span>€</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${r.amount}" required aria-label="Valor em euros"></div>
+    <div class="amount-wrap"><span class="cursym">${sym(r.currency || 'EUR')}</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${r.amount}" required aria-label="Valor"></div>
+    ${curField(r.currency || 'EUR')}
     <label for="r-desc">Descrição</label><input id="r-desc" name="description" value="${esc(r.description || '')}" required placeholder="Renda, internet, salário…">
     <label for="r-day">Dia do mês</label><input id="r-day" name="day" type="number" min="1" max="31" value="${r.day}" required>
     <label>Secção</label>${pick('section', [...new Set([...c.sections, r.section])], r.section)}
@@ -413,9 +458,10 @@ function recForm(r) {
 // ---------- ações ----------
 async function saveTx(f) {
   const old = f.oldmonth.value, date = f.date.value, m = date.slice(0, 7), id = f.id.value || uid();
-  const tx = { id, kind: f.kind.value, amount: Math.abs(parseAmount(f.amount.value)), description: f.description.value.trim(), date,
+  const tx = { id, kind: f.kind.value, currency: f.currency.value, amount: Math.abs(parseAmount(f.amount.value)), description: f.description.value.trim(), date,
     section: f.section.value, type: f.type.value, who: f.who.value, notes: f.notes.value.trim(), updated: new Date().toISOString() };
   if (!tx.amount) return toast('Valor inválido', true);
+  localStorage.setItem(LSL, tx.currency);
   const label = `${tx.kind} ${tx.description || tx.section} ${tx.amount}€`;
   $('#dlg')?.close();
   await run(async () => {
@@ -430,7 +476,7 @@ async function delTx(id, m) {
   await run(() => mutateMonth(m, a => { const i = a.findIndex(x => x.id === id); if (i >= 0) a.splice(i, 1); }, 'apaga ' + id), 'Apagado');
 }
 async function saveRec(f) {
-  const r = { id: f.id.value || uid(), kind: f.kind.value, description: f.description.value.trim(), amount: Math.abs(parseAmount(f.amount.value)),
+  const r = { id: f.id.value || uid(), kind: f.kind.value, currency: f.currency.value, description: f.description.value.trim(), amount: Math.abs(parseAmount(f.amount.value)),
     day: Math.min(31, Math.max(1, +f.day.value || 1)), section: f.section.value, type: 'Fixa', who: f.who.value };
   if (!r.amount || !r.description) return toast('Preenche descrição e valor', true);
   $('#dlg')?.close();
@@ -444,7 +490,7 @@ async function genRec() {
       state.config.recurring.forEach(r => {
         const id = `rec-${r.id}-${m}`; // id determinístico → nunca duplica
         if (a.some(x => x.id === id)) return;
-        a.push({ id, recurringId: r.id, kind: r.kind, amount: r.amount, description: r.description, date: `${m}-${String(Math.min(r.day, last)).padStart(2, '0')}`,
+        a.push({ id, recurringId: r.id, kind: r.kind, currency: r.currency || 'EUR', amount: r.amount, description: r.description, date: `${m}-${String(Math.min(r.day, last)).padStart(2, '0')}`,
           section: r.section, type: 'Fixa', who: r.who || S.who, notes: '', updated: new Date().toISOString() });
         added++;
       });
@@ -466,7 +512,7 @@ async function importFile(file) {
     const j = JSON.parse(await file.text());
     const txs = Array.isArray(j) ? j : (j.transactions || []);
     const byM = {};
-    txs.forEach(t => { if (!t.date) return; t.id ||= uid(); t.amount = Math.abs(+t.amount || 0); t.kind ||= 'despesa'; (byM[t.date.slice(0, 7)] ||= []).push(t); });
+    txs.forEach(t => { if (!t.date) return; t.id ||= uid(); t.amount = Math.abs(+t.amount || 0); t.kind ||= 'despesa'; t.currency ||= 'EUR'; (byM[t.date.slice(0, 7)] ||= []).push(t); });
     for (const [m, arr] of Object.entries(byM))
       await mutateMonth(m, a => arr.forEach(t => { const i = a.findIndex(x => x.id === t.id); i >= 0 ? a[i] = t : a.push(t); }), `importa ${arr.length} mov.`);
     if (j.config && !Array.isArray(j)) await mutateConfig(c => {
@@ -489,6 +535,7 @@ document.addEventListener('click', e => {
   }
   if (t.matches('[data-pick] button')) {
     const form = t.closest('form'); form[t.parentNode.dataset.pick].value = t.dataset.val;
+    if (t.parentNode.dataset.pick === 'currency') { const sy = form.querySelector('.cursym'); if (sy) sy.textContent = sym(t.dataset.val); }
     t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t)); return;
   }
   if (t.dataset.pmode) {
@@ -501,9 +548,10 @@ document.addEventListener('click', e => {
   }
   if (t.dataset.edit) { const x = anyTx().find(x => x.id === t.dataset.edit); return x && txForm(x); }
   if (t.dataset.editrec) return recForm(state.config.recurring.find(x => x.id === t.dataset.editrec));
-  if (t.dataset.del) { const [k, i] = t.dataset.del.split(':'); const v = state.config[k][+i]; if (!confirm(`Remover "${v}"? (os movimentos antigos mantêm o valor)`)) return;
+  if (t.dataset.del) { const [k, i] = t.dataset.del.split(':'); const v = state.config[k][+i]; if (k === 'currencies' && state.config.currencies.length <= 1) return toast('Tem de existir pelo menos uma moeda', true); if (!confirm(`Remover "${v}"? (os movimentos antigos mantêm o valor)`)) return;
     return run(() => mutateConfig(c => { c[k] = c[k].filter(x => x !== v); }, `remove ${v}`)); }
-  if (t.dataset.addval) { const k = t.dataset.addval, inp = $(`[data-newval="${k}"]`), v = inp.value.trim(); if (!v) return;
+  if (t.dataset.addval) { const k = t.dataset.addval, inp = $(`[data-newval="${k}"]`); let v = inp.value.trim(); if (!v) return;
+    if (k === 'currencies') { v = v.toUpperCase(); const ok = /^[A-Z]{3}$/.test(v) && (!Intl.supportedValuesOf || Intl.supportedValuesOf('currency').includes(v)); if (!ok) return toast('Código de moeda inválido (ex.: SEK, USD, GBP)', true); }
     return run(() => mutateConfig(c => { if (!c[k].includes(v)) c[k].push(v); }, `adiciona ${v}`)); }
   switch (t.dataset.act) {
     case 'mprev': state.month = shiftMonth(state.month, -1); return render();
@@ -537,6 +585,11 @@ document.addEventListener('input', e => {
   const el = $(`[data-filter="${k}"]`); if (el && k === 'q') { el.focus(); el.setSelectionRange(pos, pos); }
 });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-viewcur]')) { localStorage.setItem(LSV, e.target.value); state.enter = true; return render(); }
+  if (e.target.matches('[data-rate]')) {
+    const c = e.target.dataset.rate, v = parseAmount(e.target.value);
+    return run(() => mutateConfig(cf => { cf.rates ||= {}; v > 0 ? cf.rates[c] = v : delete cf.rates[c]; }, `câmbio ${c}`), 'Câmbio guardado');
+  }
   if (e.target.dataset.prange) { state.period[e.target.dataset.prange] = e.target.value; return render(); } if (e.target.matches('[data-import]') && e.target.files[0]) { importFile(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S && state.config && !state.busy) { state.months = {}; refresh(); } });
 
