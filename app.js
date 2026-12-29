@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v6';
+const APP_VERSION = 'v7';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -26,13 +26,15 @@ const DEFAULT_CONFIG = {
   types: ['Fixa', 'Variável', 'Pontual'],
   recurring: [],
   currencies: ['EUR'],
-  rates: {} // taxas manuais: unidades da moeda por 1 EUR
+  rates: {}, // taxas manuais: unidades da moeda por 1 EUR
+  rules: [], // [{match:'continente', section, type}] — categorização automática por comerciante
+  cards: {} // {'Nordea Visa': {currency:'SEK'}} — moeda por defeito de cada cartão do Wallet
 };
 
 // ---------- estado ----------
 const LS = 'financas.login';
 let S = JSON.parse(localStorage.getItem(LS) || 'null'); // {repo, branch, token, who}
-const state = { tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: false, config: null, months: {}, filter: { q: '', section: '', type: '' }, busy: 0, missingRate: new Set() };
+const state = { tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: false, config: null, months: {}, filter: { q: '', section: '', type: '', review: false }, busy: 0, missingRate: new Set() };
 
 // ---------- moedas & câmbio ----------
 const LSV = 'financas.view', LSR = 'financas.rates', LSL = 'financas.lastcur';
@@ -131,6 +133,48 @@ async function run(fn, okMsg) {
   finally { state.busy--; render(); }
 }
 
+// ---------- inbox: movimentos enviados pelo Atalho do Apple Wallet ----------
+const CUR_HINTS = [[/SEK|\bkr\b|:-/i, 'SEK'], [/EUR|€/i, 'EUR'], [/USD|\$/i, 'USD'], [/GBP|£/i, 'GBP'], [/NOK/i, 'NOK'], [/DKK/i, 'DKK'], [/CHF/i, 'CHF']];
+function parseWalletAmount(v) {
+  if (typeof v === 'number') return { amount: Math.abs(v), currency: null };
+  const t = String(v ?? ''), cur = (CUR_HINTS.find(([re]) => re.test(t)) || [])[1] || null;
+  let n = t.replace(/[^\d.,]/g, '');
+  const lc = n.lastIndexOf(','), ld = n.lastIndexOf('.');
+  if (lc >= 0 && ld >= 0) n = lc > ld ? n.replace(/\./g, '').replace(',', '.') : n.replace(/,/g, '');
+  else if (lc >= 0) n = n.replace(',', '.');
+  return { amount: Math.abs(parseFloat(n)) || 0, currency: cur };
+}
+const localDate = v => { const d = v ? new Date(v) : new Date(); return isNaN(d) ? todayStr() : dstr(d); };
+function applyRule(merchant) { const m = String(merchant || '').toLowerCase(); return (state.config.rules || []).find(r => r.match && m.includes(r.match)); }
+async function processInbox() {
+  const r = await api(`contents/inbox?ref=${S.branch}&t=${Date.now()}`);
+  if (r.status === 404) return;
+  if (!r.ok) throw new Error('Inbox: GitHub ' + r.status);
+  const files = (await r.json()).filter(f => f.type === 'file' && /\.json$/i.test(f.name));
+  if (!files.length) return;
+  const items = [], bad = [], newCards = {};
+  for (const f of files) {
+    let fr; try { fr = await readFile(`inbox/${f.name}`); } catch { bad.push(f.name); continue; }
+    if (!fr) continue;
+    const d = fr.data, id = 'wl-' + f.name.replace(/\.json$/i, '');
+    const { amount, currency: hint } = parseWalletAmount(d.amount);
+    if (!amount) { bad.push(f.name); continue; }
+    const card = String(d.card || '').trim(), cardCur = state.config.cards?.[card]?.currency;
+    const currency = d.currency || hint || cardCur || state.config.currencies[0];
+    if (card && !state.config.cards?.[card]) newCards[card] = { currency };
+    const rule = applyRule(d.merchant);
+    items.push({ file: f.name, sha: fr.sha, tx: { id, kind: 'despesa', currency, amount, description: String(d.merchant || 'Apple Pay').trim(), merchant: String(d.merchant || '').trim(),
+      date: localDate(d.date), section: rule?.section || 'Outros', type: rule?.type || 'Variável', who: d.who || S.who, notes: card ? 'Cartão: ' + card : '', auto: true, review: !rule, updated: new Date().toISOString() } });
+  }
+  const byM = {}; items.forEach(i => (byM[i.tx.date.slice(0, 7)] ||= []).push(i.tx));
+  for (const [m, arr] of Object.entries(byM)) // ids determinísticos: se o outro telemóvel processar ao mesmo tempo, não duplica
+    await mutateMonth(m, a => arr.forEach(t => { if (!a.some(x => x.id === t.id)) a.push(t); }), `wallet: ${arr.length} movimento(s)`);
+  if (Object.keys(newCards).length) await mutateConfig(c => { c.cards ||= {}; Object.entries(newCards).forEach(([k, v]) => { if (!c.cards[k]) c.cards[k] = v; }); }, 'novos cartões');
+  for (const i of items) await enqueue(async () => { await api(`contents/inbox/${i.file}`, { method: 'DELETE', body: JSON.stringify({ message: `${S.who}: processado ${i.file}`, sha: i.sha, branch: S.branch }) }); });
+  if (items.length) toast(`${items.length} movimento${items.length > 1 ? 's' : ''} do Apple Pay`);
+  if (bad.length) toast(`${bad.length} item(ns) inválido(s) na inbox`, true);
+}
+
 // ---------- carregamento ----------
 async function loadConfig() {
   const r = await readFile('config.json');
@@ -142,7 +186,7 @@ async function loadMonth(m) {
   const r = await readFile(`data/${m}.json`);
   state.months[m] = r ? (r.data.transactions || []) : [];
 }
-const refresh = () => run(async () => { await loadConfig(); await loadRates(); await loadMonth(state.month); });
+const refresh = () => run(async () => { await loadConfig(); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); });
 
 // ---------- login ----------
 async function doLogin(form) {
@@ -345,20 +389,22 @@ function viewMov() {
   const tx = periodTx();
   if (!tx) return periodBar() + skeleton();
   const f = state.filter, c = state.config;
-  const list = tx.filter(t => (!f.section || t.section === f.section) && (!f.type || t.type === f.type) &&
+  const nRev = tx.filter(t => t.review).length;
+  const list = tx.filter(t => (!f.review || t.review) && (!f.section || t.section === f.section) && (!f.type || t.type === f.type) &&
     (!f.q || (t.description + ' ' + (t.notes || '') + ' ' + t.who + ' ' + t.section).toLowerCase().includes(f.q.toLowerCase())));
   const groups = {}; list.forEach(t => (groups[t.date] ||= []).push(t));
   const days = Object.keys(groups).sort().reverse();
   const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const row = t => `<button type="button" class="tx" data-edit="${esc(t.id)}">
       <span class="tico" style="--c:${colorOf(t.section)}">${esc(initial(t.section))}</span>
-      <span class="tmain"><span class="t">${esc(t.description || t.section)}</span><span class="tmeta">${esc(t.section)} · ${esc(t.type)} · ${esc(t.who)}</span></span>
+      <span class="tmain"><span class="t">${esc(t.description || t.section)}</span><span class="tmeta">${t.review ? '<b class="rev">Rever</b> · ' : ''}${esc(t.section)} · ${esc(t.type)} · ${esc(t.who)}${t.auto ? ' · ' + ic('zap', 'mini') : ''}</span></span>
       <span class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${money(t.amount, t.currency)}${(t.currency || 'EUR') !== viewCur() ? `<small class="conv">≈ ${eur(conv(t))}</small>` : ''}</span></button>`;
   const sIn = sum(list.filter(t => t.kind === 'receita')), sOut = sum(list.filter(t => t.kind !== 'receita'));
   return `${periodBar()}
   <div class="search">${ic('search')}<input data-filter="q" placeholder="Pesquisar movimentos" value="${esc(f.q)}" aria-label="Pesquisar"></div>
   <div class="pills"><select data-filter="section" aria-label="Secção">${opt(c.sections, f.section, 'Todas as secções')}</select>
     <select data-filter="type" aria-label="Tipo">${opt(c.types, f.type, 'Todos os tipos')}</select></div>
+  ${nRev ? `<button type="button" class="reviewbar ${f.review ? 'on' : ''}" data-act="review">${ic('zap')}<span><b>${nRev}</b> do Apple Pay por rever${f.review ? ' — a mostrar só estes' : ''}</span></button>` : ''}
   <div class="sumline"><span>${list.length} movimento${list.length === 1 ? '' : 's'}</span><span><b class="neg">−${eur(sOut)}</b> <b class="pos">+${eur(sIn)}</b></span></div>
   ${days.length ? days.map(d => {
     const net = sum(groups[d].filter(t => t.kind === 'receita')) - sum(groups[d].filter(t => t.kind !== 'receita'));
@@ -405,11 +451,17 @@ function ratesBlock() {
   return `<div class="rates"><div class="small muted" style="margin:14px 0 4px">Câmbio (opcional — vazio usa a taxa automática do BCE)</div>${others.map(c => `<div class="rate"><span class="muted">1 EUR =</span>
     <input data-rate="${esc(c)}" inputmode="decimal" aria-label="Taxa ${esc(c)}" placeholder="${autoRate(c) ? nf.format(autoRate(c)) : 'indisponível'}" value="${state.config.rates?.[c] ? esc(state.config.rates[c]) : ''}"><b>${esc(c)}</b></div>`).join('')}</div>`;
 }
+function walletBlock() {
+  const cards = Object.entries(state.config.cards || {}), rules = state.config.rules || [];
+  return (cards.length ? `<div class="small muted" style="margin-bottom:6px">Moeda de cada cartão</div>${cards.map(([k, v]) => `<div class="rate"><span class="grow">${esc(k)}</span><select data-card="${esc(k)}" style="width:auto" aria-label="Moeda de ${esc(k)}">${state.config.currencies.map(c => `<option ${c === v.currency ? 'selected' : ''}>${c}</option>`).join('')}</select></div>`).join('')}` : '<p class="small muted">Ainda não chegou nenhum movimento do Wallet.</p>')
+    + (rules.length ? `<div class="small muted" style="margin:14px 0 6px">Regras aprendidas</div>${rules.map((r, i) => `<div class="rate"><span class="grow"><b>${esc(r.match)}</b> → ${esc(r.section)}</span><button class="icon-btn flat" data-delrule="${i}" aria-label="Apagar regra ${esc(r.match)}">${ic('x')}</button></div>`).join('')}` : '');
+}
 function viewDef() {
   const block = (icon, title, sub, inner) => `<section class="card"><div class="card-h"><h2>${ic(icon)} ${title}</h2></div><p class="small muted sub">${sub}</p>${inner}</section>`;
   return `${block('grid', 'Secções', 'Casa, Carro, Lazer… onde gastas.', chips('sections'))}
   ${block('tag', 'Tipos', 'Fixa, Variável, Pontual…', chips('types'))}
   ${block('coins', 'Moedas', 'As moedas que usas ao registar (EUR, SEK…). Os totais são convertidos para a que escolheres no topo.', chips('currencies', null, true) + curSuggest() + ratesBlock())}
+  ${block('zap', 'Apple Pay', 'Cartões vistos pelo Atalho do Wallet e as regras que a app aprendeu (comerciante → secção).', walletBlock())}
   ${block('users', 'Pessoas', 'Quem aparece nos movimentos.', chips('people'))}
   ${block('save', 'Backup e importação', 'Os dados já estão no git. Isto serve para levar para outro lado ou carregar histórico.',
     `<div class="row wrap"><button class="btn" data-act="export">${ic('download')} Exportar tudo</button><label class="btn">${ic('upload')} Importar<input type="file" accept=".json" data-import hidden></label></div>`)}
@@ -447,6 +499,8 @@ function txForm(t) {
     <label>Tipo</label>${pick('type', [...new Set([...c.types, t.type])], t.type)}
     <label>Quem</label>${pick('who', [...new Set([...c.people, t.who])], t.who)}
     <label for="t-notes">Notas</label><textarea id="t-notes" name="notes" rows="2" placeholder="Opcional">${esc(t.notes || '')}</textarea>
+    ${t.auto ? `<input type="hidden" name="auto" value="1"><input type="hidden" name="merchant" value="${esc(t.merchant || '')}">
+    ${t.merchant ? `<label class="chk"><input type="checkbox" name="remember" checked> Lembrar a secção para «${esc(t.merchant)}»</label>` : ''}` : ''}
     <input type="hidden" name="id" value="${t.id || ''}"><input type="hidden" name="oldmonth" value="${t.date ? t.date.slice(0, 7) : ''}">
     <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="deltx" aria-label="Apagar">${ic('trash')}</button>`}
       <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
@@ -475,12 +529,15 @@ async function saveTx(f) {
   const tx = { id, kind: f.kind.value, currency: f.currency.value, amount: Math.abs(parseAmount(f.amount.value)), description: f.description.value.trim(), date,
     section: f.section.value, type: f.type.value, who: f.who.value, notes: f.notes.value.trim(), updated: new Date().toISOString() };
   if (!tx.amount) return toast('Valor inválido', true);
+  if (f.auto) { tx.auto = true; tx.merchant = f.merchant.value; }
+  const rememberKey = f.remember?.checked && tx.merchant ? tx.merchant.toLowerCase() : '';
   localStorage.setItem(LSL, tx.currency);
   const label = `${tx.kind} ${tx.description || tx.section} ${tx.amount}€`;
   $('#dlg')?.close();
   await run(async () => {
     if (old && old !== m) await mutateMonth(old, a => { const i = a.findIndex(x => x.id === id); if (i >= 0) a.splice(i, 1); }, 'move ' + id);
     await mutateMonth(m, a => { const i = a.findIndex(x => x.id === id); i >= 0 ? a[i] = tx : a.push(tx); }, label);
+    if (rememberKey) await mutateConfig(c => { c.rules ||= []; const i = c.rules.findIndex(r => r.match === rememberKey); const rule = { match: rememberKey, section: tx.section, type: tx.type }; i >= 0 ? c.rules[i] = rule : c.rules.push(rule); }, `regra ${rememberKey}`);
     if (m !== state.month && !state.months[state.month]) await loadMonth(state.month);
   }, 'Guardado ✓');
 }
@@ -539,7 +596,7 @@ async function importFile(file) {
 
 // ---------- eventos ----------
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-seg] button,[data-pick] button,[data-pmode]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
@@ -553,6 +610,7 @@ document.addEventListener('click', e => {
     t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t)); return;
   }
   if (t.dataset.addcur) return addCurrency(t.dataset.addcur);
+  if (t.dataset.delrule) { const i = +t.dataset.delrule; return run(() => mutateConfig(c => { c.rules.splice(i, 1); }, 'apaga regra')); }
   if (t.dataset.pmode) {
     const p = state.period, prev = periodRange(), td = todayStr(); p.mode = t.dataset.pmode;
     if (p.mode === 'week') p.weekStart = mondayOf(td >= prev.from && td <= prev.to ? td : prev.from);
@@ -571,6 +629,7 @@ document.addEventListener('click', e => {
   switch (t.dataset.act) {
     case 'mprev': state.month = shiftMonth(state.month, -1); return render();
     case 'mnext': state.month = shiftMonth(state.month, 1); return render();
+    case 'review': state.filter.review = !state.filter.review; return render();
     case 'prev': case 'next': {
       const d = t.dataset.act === 'prev' ? -1 : 1, p = state.period;
       if (p.mode === 'week') p.weekStart = addDays(periodRange().from, 7 * d);
@@ -600,6 +659,7 @@ document.addEventListener('input', e => {
   const el = $(`[data-filter="${k}"]`); if (el && k === 'q') { el.focus(); el.setSelectionRange(pos, pos); }
 });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-card]')) { const k = e.target.dataset.card, v = e.target.value; return run(() => mutateConfig(c => { c.cards[k] = { ...(c.cards[k] || {}), currency: v }; }, `cartão ${k}`)); }
   if (e.target.matches('[data-curpick]')) { if (e.target.value) addCurrency(e.target.value); return; }
   if (e.target.matches('[data-viewcur]')) { localStorage.setItem(LSV, e.target.value); state.enter = true; return render(); }
   if (e.target.matches('[data-rate]')) {
