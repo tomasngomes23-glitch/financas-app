@@ -34,7 +34,7 @@ const b64e = s => btoa(unescape(encodeURIComponent(s)));
 const b64d = s => decodeURIComponent(escape(atob(s.replace(/\n/g, ''))));
 
 async function api(path, opts = {}) {
-  const url = `https://api.github.com/repos/${S.repo}/${path}`;
+  const url = `https://api.github.com/repos/${S.repo}${path ? '/' + path : ''}`; // sem '/' final: o GitHub redireciona e o browser bloqueia
   const r = await fetch(url, {
     cache: 'no-store',
     ...opts,
