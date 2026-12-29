@@ -118,14 +118,14 @@ const refresh = () => run(async () => { await loadConfig(); await loadMonth(stat
 // ---------- login ----------
 async function doLogin(form) {
   const repo = form.repo.value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
-  const token = form.token.value.trim(), who = form.who.value.trim();
+  const token = form.token.value.replace(/[^\x21-\x7e]/g, ''), who = form.who.value.trim();
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token || !who) return toast('Preenche tudo (repo no formato dono/nome)', true);
   S = { repo, token, who, branch: 'main' };
   await run(async () => {
     try {
       let r;
       try { r = await api(''); }
-      catch (e) { throw new Error('Sem ligação ao GitHub (api.github.com). Verifica a net, VPN/rede da empresa ou bloqueador de anúncios.'); }
+      catch (e) { throw new Error('Falha de rede: ' + e.message + ' — verifica net, VPN/empresa ou bloqueador de anúncios.'); }
       if (!r.ok) throw new Error(r.status === 404 || r.status === 401 ? 'Repo/token inválidos (ou token sem acesso a este repo)' : 'Erro GitHub ' + r.status);
       const j = await r.json();
       if (!j.permissions?.push) throw new Error('O token não tem permissão de escrita (Contents: Read and write)');
