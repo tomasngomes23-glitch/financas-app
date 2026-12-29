@@ -115,7 +115,8 @@ async function mutateMonth(m, fn, msg) {
   state.months[m] = d.transactions;
 }
 async function mutateConfig(fn, msg) {
-  state.config = normConfig(await mutate('config.json', DEFAULT_CONFIG, fn, msg));
+  // configs antigas (sem campos novos como 'currencies') são completadas antes de aplicar a alteração
+  state.config = normConfig(await mutate('config.json', DEFAULT_CONFIG, c => { for (const k in DEFAULT_CONFIG) c[k] ??= structuredClone(DEFAULT_CONFIG[k]); fn(c); }, msg));
 }
 const normConfig = c => ({ ...structuredClone(DEFAULT_CONFIG), ...c });
 
