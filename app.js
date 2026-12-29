@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v5';
+const APP_VERSION = 'v6';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -382,10 +382,22 @@ function viewFixas() {
     <div style="height:12px"></div>${monthNav()}`;
 }
 
-function chips(key, color) {
+function chips(key, color, noAdd) {
   return `<div class="chips">${state.config[key].map((x, i) => `<span class="chip" style="--c:${color === 'who' ? colorOf(x) : colorOf(x)}"><i class="cdot"></i>${esc(x)}<button data-del="${key}:${i}" aria-label="Remover ${esc(x)}">${ic('x')}</button></span>`).join('')}</div>
-  <div class="addrow"><input data-newval="${key}" placeholder="Adicionar…" aria-label="Adicionar a ${key}"><button class="btn" data-addval="${key}" aria-label="Adicionar">${ic('plus')}</button></div>`;
+  ${noAdd ? '' : `<div class="addrow"><input data-newval="${key}" placeholder="Adicionar…" aria-label="Adicionar a ${key}"><button class="btn" data-addval="${key}" aria-label="Adicionar">${ic('plus')}</button></div>`}`;
 }
+// sugestões de moedas: toque para adicionar (sem escrever)
+const POPULAR = ['SEK', 'USD', 'GBP', 'NOK', 'DKK', 'CHF', 'BRL', 'PLN', 'CAD', 'JPY'];
+function curSuggest() {
+  const have = state.config.currencies, all = (Intl.supportedValuesOf ? Intl.supportedValuesOf('currency') : POPULAR);
+  const name = (() => { try { const dn = new Intl.DisplayNames(['pt-PT'], { type: 'currency' }); return c => dn.of(c); } catch { return c => c; } })();
+  const sug = POPULAR.filter(c => !have.includes(c) && all.includes(c));
+  const rest = all.filter(c => !have.includes(c) && !sug.includes(c));
+  return `<div class="small muted" style="margin:14px 0 8px">Adicionar moeda</div>
+  <div class="chips">${sug.map(c => `<button type="button" class="chip add" data-addcur="${c}" title="${esc(name(c))}">${ic('plus')}${c}</button>`).join('')}</div>
+  <select data-curpick aria-label="Outras moedas" style="margin-top:10px"><option value="">Outra moeda…</option>${rest.map(c => `<option value="${c}">${c} — ${esc(name(c))}</option>`).join('')}</select>`;
+}
+function addCurrency(c) { return run(() => mutateConfig(cf => { if (!cf.currencies.includes(c)) cf.currencies.push(c); }, `adiciona moeda ${c}`), `${c} adicionada`); }
 function ratesBlock() {
   const others = state.config.currencies.filter(c => c !== 'EUR');
   if (!others.length) return '';
@@ -397,7 +409,7 @@ function viewDef() {
   const block = (icon, title, sub, inner) => `<section class="card"><div class="card-h"><h2>${ic(icon)} ${title}</h2></div><p class="small muted sub">${sub}</p>${inner}</section>`;
   return `${block('grid', 'Secções', 'Casa, Carro, Lazer… onde gastas.', chips('sections'))}
   ${block('tag', 'Tipos', 'Fixa, Variável, Pontual…', chips('types'))}
-  ${block('coins', 'Moedas', 'As moedas que usas ao registar (EUR, SEK…). Os totais são convertidos para a que escolheres no topo.', chips('currencies') + ratesBlock())}
+  ${block('coins', 'Moedas', 'As moedas que usas ao registar (EUR, SEK…). Os totais são convertidos para a que escolheres no topo.', chips('currencies', null, true) + curSuggest() + ratesBlock())}
   ${block('users', 'Pessoas', 'Quem aparece nos movimentos.', chips('people'))}
   ${block('save', 'Backup e importação', 'Os dados já estão no git. Isto serve para levar para outro lado ou carregar histórico.',
     `<div class="row wrap"><button class="btn" data-act="export">${ic('download')} Exportar tudo</button><label class="btn">${ic('upload')} Importar<input type="file" accept=".json" data-import hidden></label></div>`)}
@@ -527,7 +539,7 @@ async function importFile(file) {
 
 // ---------- eventos ----------
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-seg] button,[data-pick] button,[data-pmode]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-seg] button,[data-pick] button,[data-pmode]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
@@ -540,6 +552,7 @@ document.addEventListener('click', e => {
     if (t.parentNode.dataset.pick === 'currency') { const sy = form.querySelector('.cursym'); if (sy) sy.textContent = sym(t.dataset.val); }
     t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t)); return;
   }
+  if (t.dataset.addcur) return addCurrency(t.dataset.addcur);
   if (t.dataset.pmode) {
     const p = state.period, prev = periodRange(), td = todayStr(); p.mode = t.dataset.pmode;
     if (p.mode === 'week') p.weekStart = mondayOf(td >= prev.from && td <= prev.to ? td : prev.from);
@@ -587,6 +600,7 @@ document.addEventListener('input', e => {
   const el = $(`[data-filter="${k}"]`); if (el && k === 'q') { el.focus(); el.setSelectionRange(pos, pos); }
 });
 document.addEventListener('change', e => {
+  if (e.target.matches('[data-curpick]')) { if (e.target.value) addCurrency(e.target.value); return; }
   if (e.target.matches('[data-viewcur]')) { localStorage.setItem(LSV, e.target.value); state.enter = true; return render(); }
   if (e.target.matches('[data-rate]')) {
     const c = e.target.dataset.rate, v = parseAmount(e.target.value);
