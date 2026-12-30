@@ -18,7 +18,18 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{margin:0;background:var(--bg);color:var(--text);
   font:16px/1.5 "Plus Jakarta Sans","Inter",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-feature-settings:"tnum";-webkit-font-smoothing:antialiased;letter-spacing:-.006em}
-body{min-height:100dvh;background-image:radial-gradient(700px 360px at 0% -80px,rgba(124,92,255,.16),transparent),radial-gradient(600px 340px at 100% 0,rgba(255,107,139,.13),transparent);background-repeat:no-repeat}
+html{min-height:100%;overscroll-behavior-y:none}
+body{min-height:100dvh;background:transparent}
+/* fundo fixo que cobre o ecrã todo (também por baixo da barra de estado e do indicador do iPhone) */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
+  radial-gradient(700px 360px at 0% -80px,rgba(124,92,255,.16),transparent),radial-gradient(600px 340px at 100% 0,rgba(255,107,139,.13),transparent),var(--bg)}
+/* iPhone (app instalada): a barra de estado tem texto branco, por isso o topo funde do roxo para o fundo */
+@supports (-webkit-touch-callout:none){
+  @media (display-mode:standalone) and (prefers-color-scheme:light){
+    body::after{content:"";position:fixed;left:0;right:0;top:0;height:calc(env(safe-area-inset-top) + 28px);z-index:4;pointer-events:none;
+      background:linear-gradient(#6c47ff 0,rgba(108,71,255,.92) env(safe-area-inset-top),rgba(164,75,240,0))}
+  }
+}
 #app{max-width:640px;margin:0 auto;padding:max(8px,env(safe-area-inset-top)) 18px calc(128px + env(safe-area-inset-bottom))}
 h1,h2,h3,p{margin:0}
 button{font:inherit;color:inherit;cursor:pointer}
