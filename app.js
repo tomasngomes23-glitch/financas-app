@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v21';
+const APP_VERSION = 'v22';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -661,11 +661,12 @@ const numOrNull = v => (v === '' || v == null || isNaN(+v)) ? null : +v;
 const longDate = d => pd(d).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short', year: 'numeric' });
 function loanPoints(l) {
   const es = [...(l.entries || [])].sort((a, b) => a.date.localeCompare(b.date));
-  return [{ date: l.start, balance: +l.principal }, ...es.map(e => ({ id: e.id, date: e.date, balance: +e.balance, rate: e.rate }))];
+  const P = +l.principal, bal = e => e.amortized != null && e.amortized !== '' ? Math.max(0, P - +e.amortized) : +e.balance;
+  return [{ date: l.start, balance: P }, ...es.map(e => ({ id: e.id, date: e.date, balance: bal(e), rate: e.rate }))];
 }
 function viewCasa() {
   const l = state.config.loan;
-  if (!l) return `<section class="card">${empty('home', 'Empréstimo da casa', 'Regista o valor inicial e vai atualizando o capital em dívida. Vês quanto já amortizaste e a evolução.')}
+  if (!l) return `<section class="card">${empty('home', 'Empréstimo da casa', 'Regista o valor inicial e vai atualizando quanto já amortizaste. O que falta pagar calcula-se sozinho.')}
     <button class="btn primary block lg" data-act="setloan">${ic('plus')} Configurar empréstimo</button></section>`;
   const cur = l.currency || 'SEK', td = todayStr(), pts = loanPoints(l), last = pts.at(-1), bal = last.balance, P = +l.principal;
   const paid = P - bal, pct = P ? Math.max(0, Math.min(100, paid / P * 100)) : 0;
@@ -705,11 +706,11 @@ function viewCasa() {
       ${numOrNull(l.payment) ? `<div class="lstat"><small>Prestação</small><b>${money0(l.payment, cur)}</b><em>por mês</em></div>` : ''}
       ${eta ? `<div class="lstat" style="grid-column:1/-1"><small>Liquidação estimada</small><b>${eta}</b></div>` : ''}
     </div>
-    <div class="lbtns"><button class="btn primary block lg" data-act="addentry">${ic('plus')} Atualizar saldo</button><button class="btn block" data-act="setloan">${ic('sliders')} Editar empréstimo</button></div>
-    ${rows.length ? `<div class="day-h"><span>Histórico</span><span></span></div><div class="card list">${rows.map(p => { const d = p.prev - p.balance; return `<button type="button" class="tx" data-editentry="${esc(p.id)}">
+    <div class="lbtns"><button class="btn primary block lg" data-act="addentry">${ic('plus')} Atualizar amortização</button><button class="btn block" data-act="setloan">${ic('sliders')} Editar empréstimo</button></div>
+    ${rows.length ? `<div class="day-h"><span>Histórico</span><span></span></div><div class="card list">${rows.map(p => { const d = p.prev - p.balance, am = P - p.balance; return `<button type="button" class="tx" data-editentry="${esc(p.id)}">
       <span class="tico" style="--c:var(--primary)">${ic('home')}</span>
-      <span class="tmain"><span class="t">${money0(p.balance, cur)}</span><span class="tmeta">${longDate(p.date)}${numOrNull(p.rate) != null ? ' · ' + String(p.rate).replace('.', ',') + '%' : ''}</span></span>
-      <span class="amt">${d ? `<small class="conv ${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '↓ ' : '↑ '}${money0(Math.abs(d), cur)}</small>` : ''}</span></button>`; }).join('')}</div>` : `<p class="fine">Ainda sem atualizações. Carrega em «Atualizar saldo» com o capital em dívida que vês no banco.</p>`}`;
+      <span class="tmain"><span class="t">${money0(am, cur)} amortizado</span><span class="tmeta">${longDate(p.date)} · em dívida ${money0(p.balance, cur)}${numOrNull(p.rate) != null ? ' · ' + String(p.rate).replace('.', ',') + '%' : ''}</span></span>
+      <span class="amt">${d ? `<small class="conv ${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '+ ' : '− '}${money0(Math.abs(d), cur)}</small>` : ''}</span></button>`; }).join('')}</div>` : `<p class="fine">Ainda sem atualizações. Carrega em «Atualizar amortização» e indica quanto já amortizaste; o que falta pagar calcula-se sozinho.</p>`}`;
 }
 function loanForm(l) {
   const c = state.config, isNew = !l;
@@ -735,26 +736,35 @@ async function saveLoan(f) {
   }, 'empréstimo'), 'Guardado ✓');
 }
 function entryForm(e) {
-  const l = state.config.loan, isNew = !e, pts = loanPoints(l), last = pts.at(-1);
-  e = e || { date: todayStr(), balance: last.balance, rate: numOrNull(last.rate) ?? l.rate ?? '' };
-  modal(`<form data-form="entry">${sheetHead(isNew ? 'Atualizar saldo' : 'Editar saldo')}
-    <label>Capital em dívida</label>
-    <div class="amount-wrap"><span class="cursym">${sym(l.currency)}</span><input class="amount" name="balance" inputmode="decimal" value="${e.balance}" required ${isNew ? 'autofocus' : ''} aria-label="Capital em dívida"></div>
+  const l = state.config.loan, isNew = !e, pts = loanPoints(l), last = pts.at(-1), P = +l.principal;
+  const am0 = e ? Math.max(0, P - loanPoints({ ...l, entries: [e] }).at(-1).balance) : Math.max(0, P - last.balance);
+  e = e || { date: todayStr(), rate: numOrNull(last.rate) ?? l.rate ?? '' };
+  modal(`<form data-form="entry" data-p="${P}" data-cur="${esc(l.currency)}">${sheetHead(isNew ? 'Atualizar amortização' : 'Editar amortização')}
+    <label>Total amortizado até agora</label>
+    <div class="amount-wrap"><span class="cursym">${sym(l.currency)}</span><input class="amount" name="amortized" inputmode="decimal" value="${am0 || ''}" placeholder="0" required ${isNew ? 'autofocus' : ''} aria-label="Total amortizado"></div>
+    <p class="hint" data-left>Em dívida: ${money0(Math.max(0, P - am0), l.currency)}</p>
     <label for="e-d">Data</label><input id="e-d" type="date" name="date" value="${e.date}" required>
     <label for="e-r">Taxa de juro atual, % (opcional)</label><input id="e-r" name="rate" inputmode="decimal" value="${e.rate ?? ''}" placeholder="Ex.: 3,5">
     <input type="hidden" name="id" value="${e.id || ''}">
     <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="delentry" aria-label="Apagar">${ic('trash')}</button>`}
       <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
 }
+document.addEventListener('input', e => {
+  const f = e.target.closest?.('form[data-form="entry"]'); if (!f || e.target.name !== 'amortized') return;
+  const P = +f.dataset.p, v = parseAmount(e.target.value);
+  f.querySelector('[data-left]').textContent = 'Em dívida: ' + money0(Math.max(0, P - v), f.dataset.cur);
+});
 async function saveEntry(f) {
-  if (f.balance.value.trim() === '') return toast('Indica o capital em dívida', true);
-  const en = { id: f.id.value || uid(), date: f.date.value, balance: Math.abs(parseAmount(f.balance.value)), rate: f.rate.value.trim() === '' ? '' : parseAmount(f.rate.value) };
+  if (f.amortized.value.trim() === '') return toast('Indica quanto já amortizaste', true);
+  const am = Math.abs(parseAmount(f.amortized.value)), P = +state.config.loan.principal;
+  if (am > P) return toast('O amortizado não pode ser maior que o valor do empréstimo', true);
+  const en = { id: f.id.value || uid(), date: f.date.value, amortized: am, rate: f.rate.value.trim() === '' ? '' : parseAmount(f.rate.value) };
   $('#dlg')?.close();
   await run(() => mutateConfig(c => {
     c.loan.entries ||= []; const i = c.loan.entries.findIndex(x => x.id === en.id);
     i >= 0 ? c.loan.entries[i] = en : c.loan.entries.push(en);
     c.loan.entries.sort((a, b) => a.date.localeCompare(b.date));
-  }, 'saldo do empréstimo'), 'Guardado ✓');
+  }, 'amortização do empréstimo'), 'Guardado ✓');
 }
 
 function chips(key, color, noAdd) {
@@ -1088,7 +1098,7 @@ document.addEventListener('click', e => {
       return run(async () => { const d = await mutate('transfers.json', { items: [] }, d => { d.items = (d.items || []).filter(x => x.id !== id); }, 'apaga transferência'); state.transfers = d.items; }); }
     case 'setloan': return loanForm(state.config.loan);
     case 'addentry': return entryForm();
-    case 'delentry': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta atualização de saldo?')) return; $('#dlg')?.close();
+    case 'delentry': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta atualização?')) return; $('#dlg')?.close();
       return run(() => mutateConfig(c => { c.loan.entries = c.loan.entries.filter(x => x.id !== id); }, 'apaga saldo')); }
     case 'delloan': { if (!confirm('Apagar o empréstimo e todo o histórico de saldos?')) return; $('#dlg')?.close();
       return run(() => mutateConfig(c => { c.loan = null; }, 'apaga empréstimo')); }
