@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v22';
+const APP_VERSION = 'v24';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -672,40 +672,45 @@ function viewCasa() {
   const paid = P - bal, pct = P ? Math.max(0, Math.min(100, paid / P * 100)) : 0;
   const yStart = td.slice(0, 4) + '-01-01', atYear = [...pts].reverse().find(p => p.date <= yStart) || pts[0], paidYear = atYear.balance - bal;
   const rate = numOrNull([...pts].reverse().find(p => numOrNull(p.rate) != null)?.rate) ?? numOrNull(l.rate);
-  const interest = rate != null ? bal * rate / 100 / 12 : null;
-  const months = (pd(last.date) - pd(l.start)) / 864e5 / 30.4375;
-  let eta = '';
-  if (bal <= 0) eta = 'Liquidado 🎉';
-  else if (months >= 1 && paid > 0) {
-    const left = bal / (paid / months), d = new Date(); d.setMonth(d.getMonth() + Math.round(left));
-    eta = `${d.getFullYear()}<em>≈ ${left >= 24 ? Math.round(left / 12) + ' anos' : Math.round(left) + ' meses'} ao ritmo médio até agora</em>`;
-  }
-  const other = cur !== viewCur() ? `<small class="muted"> ≈ ${eur(convert(bal, cur, viewCur()))}</small>` : '';
-  // gráfico: capital em dívida ao longo do tempo (até hoje)
+  const interest = rate != null ? bal * rate / 100 / 12 : null, pmt = numOrNull(l.payment);
+  const months = (pd(last.date) - pd(l.start)) / 864e5 / 30.4375, avg = months >= 1 && paid > 0 ? paid / months : null;
+  // quanto falta: com prestação+taxa usa a fórmula de um empréstimo normal; senão o ritmo médio
+  let n = null, basis = '';
+  const r = rate != null ? rate / 100 / 12 : 0;
+  if (bal <= 0) n = 0;
+  else if (pmt && r && pmt > bal * r) { n = -Math.log(1 - r * bal / pmt) / Math.log(1 + r); basis = `com a prestação de ${money0(pmt, cur)}`; }
+  else if (pmt && !r) { n = bal / pmt; basis = `com a prestação de ${money0(pmt, cur)}`; }
+  else if (avg) { n = bal / avg; basis = 'ao ritmo médio até agora'; }
+  const end = n != null ? (() => { const d = new Date(); d.setMonth(d.getMonth() + Math.round(n)); return d.getFullYear(); })() : null;
+  const left = n == null ? '' : n < 1 ? 'menos de 1 mês' : n >= 24 ? `${Math.round(n / 12)} anos` : `${Math.round(n)} meses`;
+  const other = cur !== viewCur() ? `<div class="lsub">≈ ${eur(convert(bal, cur, viewCur()))}</div>` : '';
+  // gráfico só faz sentido com pelo menos 3 pontos
   let chart = '';
-  const line = pts.length > 1 ? [...pts, ...(td > last.date ? [{ date: td, balance: bal, synth: 1 }] : [])] : [];
-  if (line.length > 1) {
+  const line = pts.length > 2 ? [...pts, ...(td > last.date ? [{ date: td, balance: bal, synth: 1 }] : [])] : [];
+  if (line.length > 2) {
     const t0 = pd(line[0].date).getTime(), span = (pd(line.at(-1).date).getTime() - t0) || 1, mx = Math.max(...line.map(p => p.balance), 1), mn = Math.min(...line.map(p => p.balance)), lo = Math.max(0, mn - (mx - mn) * .2), rg = (mx - lo) || 1;
     const xy = p => [(pd(p.date).getTime() - t0) / span * 100, 8 + (1 - (p.balance - lo) / rg) * 84];
     const path = line.map((p, i) => { const [x, y] = xy(p); return (i ? 'L' : 'M') + x.toFixed(2) + ',' + y.toFixed(2); }).join(' ');
-    const dotsHtml = line.length <= 30 ? pts.map((p, i) => { const [x, y] = xy(p); return `<i class="pt" style="left:${x}%;top:${y}%"></i>`; }).join('') : '';
-    chart = `<div class="lchart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do capital em dívida"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--primary)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--primary)" stop-opacity="0"/></linearGradient></defs>
+    const dotsHtml = line.length <= 30 ? pts.map(p => { const [x, y] = xy(p); return `<i class="pt" style="left:${x}%;top:${y}%"></i>`; }).join('') : '';
+    chart = `<section class="card"><div class="card-h"><h2>Evolução do capital em dívida</h2></div><div class="lchart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do capital em dívida"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--primary)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--primary)" stop-opacity="0"/></linearGradient></defs>
       <path d="${path} L100,100 L0,100Z" fill="url(#lg)"/><path d="${path}" class="ln" vector-effect="non-scaling-stroke"/></svg>${dotsHtml}</div>
-      <div class="axis"><span>${longDate(line[0].date)}</span><span>Hoje</span></div>`;
+      <div class="axis"><span>${longDate(line[0].date)}</span><span>Hoje</span></div></section>`;
   }
   const rows = pts.slice(1).map((p, i) => ({ ...p, prev: pts[i].balance })).reverse();
-  return `<section class="card">
-      <div class="lhead"><div class="k">${esc(l.name)} · capital em dívida</div><div class="lbig">${money0(bal, cur)}</div>${other}</div>
-      <div class="lprog" role="img" aria-label="${Math.round(pct)}% amortizado"><i style="width:${pct}%"></i></div>
-      <div class="lrow"><span><b>${pct.toFixed(1).replace('.', ',')}%</b> amortizado</span><span>de ${money0(P, cur)}</span></div>
-      ${chart}</section>
+  const tile = (dot, label, big, sub) => `<div class="lstat"><small><i class="d" style="--c:${dot}"></i>${label}</small><b>${big}</b>${sub ? `<em>${sub}</em>` : ''}</div>`;
+  return `<section class="lhero"><div class="k">${esc(l.name)} · em dívida</div><div class="lbig">${money0(bal, cur).replace(/\s?[A-Z]{3}$|\s?[^\d\s.,]+$/, m => `<small>${m.trim()}</small>`).replace('<small>', ' <small>')}</div>${other}</section>
+    <section class="card lprogress">
+      <div class="lp-top"><span><b>${pct.toFixed(1).replace('.', ',')}%</b> amortizado</span><span class="muted small">desde ${longDate(l.start)}</span></div>
+      <div class="lprog" role="img" aria-label="${Math.round(pct)}% amortizado"><i style="width:${Math.max(pct, 1.2)}%"></i></div>
+      <div class="lp-row"><div><small>Já amortizado</small><b class="pos">${money0(paid, cur)}</b></div><div class="r"><small>Falta pagar</small><b>${money0(bal, cur)}</b></div></div>
+    </section>
     <div class="lgrid">
-      <div class="lstat"><small>Amortizado</small><b>${money0(paid, cur)}</b></div>
-      <div class="lstat"><small>Em ${td.slice(0, 4)}</small><b>${money0(paidYear, cur)}</b></div>
-      ${rate != null ? `<div class="lstat"><small>Taxa de juro</small><b>${String(rate).replace('.', ',')}%</b>${interest != null ? `<em>≈ ${money0(interest, cur)}/mês de juros</em>` : ''}</div>` : ''}
-      ${numOrNull(l.payment) ? `<div class="lstat"><small>Prestação</small><b>${money0(l.payment, cur)}</b><em>por mês</em></div>` : ''}
-      ${eta ? `<div class="lstat" style="grid-column:1/-1"><small>Liquidação estimada</small><b>${eta}</b></div>` : ''}
+      ${interest != null ? tile('var(--out)', 'Juros por mês', `≈ ${money0(interest, cur)}`, `taxa de ${String(rate).replace('.', ',')}%`) : ''}
+      ${pmt ? tile('var(--primary)', 'Prestação', money0(pmt, cur), 'por mês') : (avg ? tile('var(--in)', 'Amortizas por mês', `≈ ${money0(avg, cur)}`, 'média desde o início') : '')}
+      ${l.start.slice(0, 4) < td.slice(0, 4) ? tile('var(--in)', `Amortizado em ${td.slice(0, 4)}`, money0(paidYear, cur)) : ''}
+      ${end != null ? `<div class="lstat wide"><small><i class="d" style="--c:var(--warn)"></i>Liquidação estimada</small><b>${n === 0 ? 'Liquidado 🎉' : end}</b>${n ? `<em>faltam ≈ ${left} ${basis}</em>` : ''}${n && !pmt ? '<em class="tip">Indica a prestação mensal em «Editar empréstimo» para uma estimativa mais exata.</em>' : ''}</div>` : ''}
     </div>
+    ${chart}
     <div class="lbtns"><button class="btn primary block lg" data-act="addentry">${ic('plus')} Atualizar amortização</button><button class="btn block" data-act="setloan">${ic('sliders')} Editar empréstimo</button></div>
     ${rows.length ? `<div class="day-h"><span>Histórico</span><span></span></div><div class="card list">${rows.map(p => { const d = p.prev - p.balance, am = P - p.balance; return `<button type="button" class="tx" data-editentry="${esc(p.id)}">
       <span class="tico" style="--c:var(--primary)">${ic('home')}</span>
