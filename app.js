@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v11';
+const APP_VERSION = 'v12';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -398,7 +398,7 @@ function heroCard(r, inc, exp, bal, tx) {
       <div class="h-when">Saldo</div>
       <div class="hero-v ${bal < 0 ? 'neg' : ''}" data-v="${bal}">${bigMoney(bal)}</div>
       ${chart}
-      <div class="flow"><div><small><i class="in"></i>Receitas</small><b>${eur(inc)}</b></div><div><small><i class="out"></i>Despesas</small><b>${eur(exp)}</b></div></div>
+      <div class="flow"><div><small><i class="in"></i>Receitas</small><b>${eur(inc)}</b></div><div><small><i class="out"></i>Despesas</small><b>${eur(exp)}</b>${deltaChip(r, exp)}</div></div>
       ${inc ? `<div class="meter" role="img" aria-label="${pct}% das receitas gasto"><i style="width:${Math.min(100, pct)}%"></i></div>
       <div class="foot"><span><b>${pct}%</b> gasto</span><span>${foot}</span></div>` : ''}
     </section>`;
@@ -684,6 +684,104 @@ async function importFile(file) {
 }
 
 // ---------- eventos ----------
+
+// ---------- comparação com o período anterior ----------
+const dayN = (a, b) => Math.round((pd(b) - pd(a)) / 864e5) + 1;
+function prevRange(r) {
+  const p = state.period, td = todayStr(), cur = td >= r.from && td <= r.to;
+  let from;
+  if (p.mode === 'month') from = shiftMonth(r.from.slice(0, 7), -1) + '-01';
+  else if (p.mode === 'year') from = `${+r.from.slice(0, 4) - 1}-01-01`;
+  else if (p.mode === 'week') from = addDays(r.from, -7);
+  else from = addDays(r.from, -dayN(r.from, r.to));
+  // período em curso: compara com o mesmo número de dias do anterior (senão ficava sempre "melhor")
+  let to = addDays(from, (cur ? dayN(r.from, td) : dayN(r.from, r.to)) - 1);
+  if (p.mode === 'month') to = to < lastDay(from.slice(0, 7)) ? to : lastDay(from.slice(0, 7));
+  return { from, to };
+}
+const prefetched = new Set();
+function prefetch(ms) { ms.filter(m => !state.months[m] && !prefetched.has(m)).forEach(m => { prefetched.add(m); loadMonth(m).then(() => render()).catch(() => prefetched.delete(m)); }); }
+function deltaChip(r, exp) {
+  const pr = prevRange(r), ms = periodMonths(pr);
+  if (ms.some(m => !state.months[m])) { prefetch(ms); return ''; }
+  const prev = sum(ms.flatMap(m => state.months[m]).filter(t => t.kind !== 'receita' && t.date >= pr.from && t.date <= pr.to));
+  if (!(prev > 0) || !exp) return '';
+  const pct = Math.round((exp - prev) / prev * 100);
+  if (!pct) return '';
+  const noun = ({ 'mês': 'mês', semana: 'semana', ano: 'ano' })[r.noun] || 'período';
+  return `<em class="dlt ${pct > 0 ? 'bad' : 'good'}" title="${esc(eur(prev))} no ${noun} anterior">${pct > 0 ? '▲' : '▼'} ${Math.abs(pct)}% <span>vs ${noun} anterior</span></em>`;
+}
+
+// ---------- deslizar para apagar (com anular) ----------
+let sw = null, swipedAt = 0, undoFn = null;
+function toastUndo(msg, fn) {
+  const t = $('#toast'); t.innerHTML = `${esc(msg)} <button type="button" data-undo>Anular</button>`; t.className = 'show undo'; undoFn = fn;
+  clearTimeout(toastT); toastT = setTimeout(() => { t.className = ''; undoFn = null; }, 6500);
+}
+async function swipeDelete(id) {
+  const m = Object.keys(state.months).find(k => state.months[k].some(x => x.id === id));
+  if (!m) return render();
+  const tx = structuredClone(state.months[m].find(x => x.id === id));
+  await run(() => mutateMonth(m, a => { const i = a.findIndex(x => x.id === id); if (i >= 0) a.splice(i, 1); }, 'apaga ' + id));
+  toastUndo('Movimento apagado', () => run(() => mutateMonth(m, a => { if (!a.some(x => x.id === id)) a.push(tx); }, 'repõe ' + id), 'Reposto ✓'));
+}
+document.addEventListener('pointerdown', e => {
+  if (e.pointerType !== 'touch') return;
+  const row = e.target.closest('.tx[data-edit]');
+  sw = row ? { row, x: e.clientX, y: e.clientY, dx: 0, on: false, id: e.pointerId } : null;
+});
+document.addEventListener('pointermove', e => {
+  if (!sw || e.pointerId !== sw.id) return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if (!sw.on) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; }
+    if (dx < -14 && Math.abs(dx) > Math.abs(dy) * 1.5) { sw.on = true; sw.row.classList.add('swiping'); } else return;
+  }
+  sw.dx = Math.min(0, dx);
+  const k = Math.min(1, -sw.dx / 110);
+  sw.row.style.transform = `translateX(${sw.dx}px)`;
+  sw.row.style.background = `color-mix(in srgb,var(--out) ${Math.round(k * 24)}%,transparent)`;
+  sw.row.classList.toggle('arm', k >= 1);
+});
+function swipeEnd() {
+  if (!sw) return;
+  const { row, dx, on } = sw; sw = null;
+  if (!on) return;
+  swipedAt = Date.now();
+  if (dx < -110) { row.classList.add('gone'); row.style.transform = 'translateX(-110%)'; setTimeout(() => swipeDelete(row.dataset.edit), 200); }
+  else { row.classList.remove('swiping', 'arm'); row.style.transform = ''; row.style.background = ''; }
+}
+document.addEventListener('pointerup', swipeEnd);
+document.addEventListener('pointercancel', swipeEnd);
+// o toque que termina um deslize não pode abrir o movimento
+document.addEventListener('click', e => { if (Date.now() - swipedAt < 450) { e.stopPropagation(); e.preventDefault(); } }, true);
+document.addEventListener('click', e => {
+  if (!e.target.closest?.('[data-undo]') || !undoFn) return;
+  const f = undoFn; undoFn = null; $('#toast').className = ''; f();
+});
+
+// ---------- puxar para baixo para atualizar (app instalada) ----------
+let pt = null;
+const standalone = () => navigator.standalone || matchMedia('(display-mode:standalone)').matches;
+function ptrEl() { let el = $('#ptr'); if (!el) { el = document.createElement('div'); el.id = 'ptr'; el.innerHTML = ic('refresh'); document.body.append(el); } return el; }
+document.addEventListener('touchstart', e => { pt = standalone() && window.scrollY <= 0 && e.touches.length === 1 && !document.querySelector('dialog[open]') ? { y: e.touches[0].clientY, d: 0 } : null; }, { passive: true });
+document.addEventListener('touchmove', e => {
+  if (!pt || sw?.on) return;
+  const d = e.touches[0].clientY - pt.y;
+  if (d <= 0 || window.scrollY > 0) { pt.d = 0; ptrEl().style.opacity = 0; return; }
+  pt.d = d;
+  const el = ptrEl(); el.className = d > 90 ? 'go' : '';
+  el.style.opacity = Math.min(1, d / 70); el.style.transform = `translate(-50%,${Math.min(d, 120) * .55}px) rotate(${d * 3}deg)`;
+}, { passive: true });
+function ptrEnd() {
+  if (!pt) return;
+  const go = pt.d > 90 && !state.busy, el = $('#ptr'); pt = null;
+  if (el) { el.style.transform = go ? 'translate(-50%,56px)' : ''; el.style.opacity = go ? 1 : 0; el.classList.toggle('spinning', go); if (go) setTimeout(() => { el.style.opacity = 0; el.style.transform = ''; el.classList.remove('spinning'); }, 1200); }
+  if (go) refresh();
+}
+document.addEventListener('touchend', ptrEnd);
+document.addEventListener('touchcancel', ptrEnd);
+
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec]');
   if (!t) return;
