@@ -22,7 +22,7 @@ html{min-height:100%;overscroll-behavior-y:none}
 body{min-height:100dvh;background:transparent}
 /* fundo fixo que cobre o ecrã todo (também por baixo da barra de estado e do indicador do iPhone) */
 body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
-  radial-gradient(700px 360px at 0% -80px,rgba(124,92,255,.16),transparent),radial-gradient(600px 340px at 100% 0,rgba(255,107,139,.13),transparent),var(--bg)}
+  linear-gradient(var(--bg) 0,rgba(0,0,0,0) 110px),radial-gradient(700px 360px at 0% -80px,rgba(124,92,255,.16),transparent),radial-gradient(600px 340px at 100% 0,rgba(255,107,139,.13),transparent),var(--bg)}
 /* iPhone (app instalada): a barra de estado tem texto branco, por isso o topo funde do roxo para o fundo */
 @supports (-webkit-touch-callout:none){
   @media (display-mode:standalone) and (prefers-color-scheme:light){
