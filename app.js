@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v16';
+const APP_VERSION = 'v17';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -313,8 +313,8 @@ function shell() {
     </header>
     ${state.missingRate.size ? `<div class="warn">${ic('zap')}<span>Sem taxa de câmbio para <b>${[...state.missingRate].map(esc).join(', ')}</b> — os totais podem estar errados. Define-a em Definições › Moedas.</span></div>` : ''}
     <main class="${state.enter ? 'enter' : ''}">${body}</main>
-    <nav class="tabs" aria-label="Navegação">${tabs.map(t => `<button class="${state.tab === t[0] ? 'on' : ''}" data-tab="${t[0]}" ${state.tab === t[0] ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</nav>
-    ${state.config && !['def', 'casa'].includes(state.tab) ? `<button class="fab" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}`;
+    <nav class="tabs" aria-label="Navegação"><div class="pill">${tabs.map(t => `<button class="${state.tab === t[0] ? 'on' : ''}" data-tab="${t[0]}" ${state.tab === t[0] ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</div>
+      ${state.config ? `<button class="add" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}</nav>`;
 }
 
 const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="mprev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="mnext" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
