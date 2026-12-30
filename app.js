@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v13';
+const APP_VERSION = 'v14';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -18,7 +18,14 @@ const monthLabel = m => { const [y, mo] = m.split('-').map(Number); return cap1(
 const todayStr = () => { const d = new Date(); return `${ymOf(d)}-${String(d.getDate()).padStart(2, '0')}`; };
 const uid = () => (crypto.randomUUID ? crypto.randomUUID() : Date.now().toString(36) + Math.random().toString(36).slice(2));
 const sum = (arr, f = x => conv(x)) => arr.reduce((a, x) => a + (+f(x) || 0), 0);
-const parseAmount = s => parseFloat(String(s).replace(',', '.')) || 0;
+const parseAmount = s => { // aceita «2 200 000», «2.200.000,50», «2,200,000.50», «12,5»
+  let v = String(s).replace(/[\s\u00a0\u202f]/g, '');
+  const c = v.lastIndexOf(','), d = v.lastIndexOf('.');
+  if (c >= 0 && d >= 0) v = c > d ? v.replace(/\./g, '').replace(',', '.') : v.replace(/,/g, '');
+  else if (c >= 0) v = (v.match(/,/g) || []).length > 1 ? v.replace(/,/g, '') : v.replace(',', '.');
+  else if ((v.match(/\./g) || []).length > 1) v = v.replace(/\./g, '');
+  return parseFloat(v) || 0;
+};
 
 const DEFAULT_CONFIG = {
   people: [],
@@ -28,7 +35,8 @@ const DEFAULT_CONFIG = {
   currencies: ['EUR'],
   rates: {}, // taxas manuais: unidades da moeda por 1 EUR
   rules: [], // [{match:'continente', section, type}] — categorização automática por comerciante
-  cards: {} // {'Nordea Visa': {currency:'SEK'}} — moeda por defeito de cada cartão do Wallet
+  cards: {}, // {'Nordea Visa': {currency:'SEK'}} — moeda por defeito de cada cartão do Wallet
+  loan: null // empréstimo da casa: {name,currency,principal,start,rate,payment,entries:[{id,date,balance,rate}]}
 };
 
 // ---------- estado ----------
@@ -249,8 +257,8 @@ const ICONS = {
   coins: '<circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/>'
 };
 const ic = (n, cls = '') => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n]}</svg>`;
-const PALETTE = ['#7c5cff', '#ff6b8b', '#ffa93a', '#14c8a8', '#3b9dff', '#e45ad8', '#8bd44a', '#ff7a45', '#22c1e8', '#f4517a'];
-const TYPE_COLORS = ['#7c5cff', '#ffa93a', '#14c8a8', '#ff6b8b', '#3b9dff'];
+const PALETTE = ['#0666eb', '#e23b4a', '#f5a000', '#00a87e', '#8a4dff', '#ff7a45', '#00b4d8', '#e052b3', '#7cb518', '#6b7280'];
+const TYPE_COLORS = ['#0666eb', '#f5a000', '#00a87e', '#e23b4a', '#8a4dff'];
 const colorOf = s => {
   const c = state.config;
   if (c) for (const k of ['sections', 'people']) { const i = c[k].indexOf(s); if (i >= 0) return PALETTE[i % PALETTE.length]; }
@@ -294,10 +302,10 @@ function setupView() {
 }
 
 function shell() {
-  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], null, ['cal', 'calendar', 'Calendário'], ['fixas', 'repeat', 'Fixas']];
-  const titles = { cal: 'Calendário', resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
+  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], ['cal', 'calendar', 'Calendário'], ['fixas', 'repeat', 'Fixas'], ['casa', 'home', 'Casa']];
+  const titles = { casa: 'Casa', cal: 'Calendário', resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
   state.missingRate.clear();
-  const body = !state.config ? skeleton() : ({ cal: viewCal, resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
+  const body = !state.config ? skeleton() : ({ casa: viewCasa, cal: viewCal, resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
   return `<header class="top">
       <div class="who"><h1 class="ttl">${titles[state.tab]}</h1></div>
       <div class="row" style="gap:8px">${state.config?.currencies.length > 1 ? `<select class="cur" data-viewcur aria-label="Moeda de visualização">${state.config.currencies.map(c => `<option ${c === viewCur() ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
@@ -305,7 +313,8 @@ function shell() {
     </header>
     ${state.missingRate.size ? `<div class="warn">${ic('zap')}<span>Sem taxa de câmbio para <b>${[...state.missingRate].map(esc).join(', ')}</b> — os totais podem estar errados. Define-a em Definições › Moedas.</span></div>` : ''}
     <main class="${state.enter ? 'enter' : ''}">${body}</main>
-    <nav class="tabs" aria-label="Navegação">${tabs.map(t => !t ? `<div class="mid"><button class="add" data-act="add" aria-label="Novo movimento" ${state.config ? '' : 'disabled'}>${ic('plus')}</button></div>` : `<button class="${state.tab === t[0] ? 'on' : ''}" data-tab="${t[0]}" ${state.tab === t[0] ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</nav>`;
+    <nav class="tabs" aria-label="Navegação">${tabs.map(t => `<button class="${state.tab === t[0] ? 'on' : ''}" data-tab="${t[0]}" ${state.tab === t[0] ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</nav>
+    ${state.config && !['def', 'casa'].includes(state.tab) ? `<button class="fab" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}`;
 }
 
 const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="mprev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="mnext" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
@@ -353,15 +362,18 @@ function viewCal() {
   // intensidade separada para positivos e negativos, para o salário não apagar as despesas
   const maxP = Math.max(...Object.values(vals), 1), maxN = Math.max(...Object.values(vals).map(v => -v), 1);
   const sel = days.includes(state.day) ? state.day : days.includes(td) ? td : [...days].reverse().find(k => byDay[k].length) || days[0];
-  const tone = v => !v ? '' : (v > 0 ? 'p' : 'n') + Math.min(3, Math.ceil(Math.sqrt(Math.abs(v) / (v > 0 ? maxP : maxN)) * 3));
-  const short = v => !v ? '' : (v > 0 ? '+' : '−') + shortNum(Math.abs(v));
+  // pontos: verde = entrou dinheiro, vermelho = saiu (mais forte quanto maior o valor do dia)
+  const dayIn = k => sum(byDay[k].filter(t => t.kind === 'receita')), dayOut = k => sum(byDay[k].filter(t => t.kind !== 'receita'));
+  const maxIn = Math.max(...days.map(dayIn), 1), maxOut = Math.max(...days.map(dayOut), 1);
+  const op = (v, mx) => (0.6 + 0.4 * Math.sqrt(v / mx)).toFixed(2);
+  const dots = k => `<i class="dots">${dayIn(k) ? `<u class="in" style="--o:${op(dayIn(k), maxIn)}"></u>` : ''}${dayOut(k) ? `<u class="out" style="--o:${op(dayOut(k), maxOut)}"></u>` : ''}</i>`;
   const longName = k => cap1(pd(k).toLocaleDateString('pt-PT', { weekday: 'long', day: 'numeric', month: 'long' }));
-  const cell = k => `<button type="button" class="day ${tone(vals[k])} ${k === sel ? 'on' : ''} ${k === td ? 'today' : ''}" style="--i:${+k.slice(8)}" data-day="${k}" aria-pressed="${k === sel}" aria-label="${esc(longName(k))}: ${signedEur(vals[k])}"><span>${+k.slice(8)}</span><b>${short(vals[k])}</b></button>`;
+  const cell = k => `<button type="button" class="day ${k === sel ? 'on' : ''} ${k === td ? 'today' : ''}" style="--i:${+k.slice(8)}" data-day="${k}" aria-pressed="${k === sel}" aria-label="${esc(longName(k))}: ${signedEur(vals[k])}"><span>${+k.slice(8)}</span>${dots(k)}</button>`;
   const list = [...byDay[sel]].sort((a, b) => conv(b) - conv(a));
   const stat = (label, v, cls) => `<div class="stat ${cls}"><small>${label}</small><b>${v}</b></div>`;
   return `${monthNav()}
     <div class="stats">${stat('Entrou', '+' + eur(inc), 'in')}${stat('Saiu', '−' + eur(exp), 'out')}${stat('Saldo', signedEur(inc - exp), 'bal')}</div>
-    <section class="card calcard"><div class="cal">${['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map(d => `<i class="wd">${d}</i>`).join('')}${'<i></i>'.repeat((pd(days[0]).getDay() + 6) % 7)}${days.map(cell).join('')}</div></section>
+    <section class="card calcard"><div class="cal">${['S', 'T', 'Q', 'Q', 'S', 'S', 'D'].map(d => `<i class="wd">${d}</i>`).join('')}${'<i></i>'.repeat((pd(days[0]).getDay() + 6) % 7)}${days.map(cell).join('')}</div><div class="cal-legend"><span><i style="--c:var(--in)"></i>Entrou</span><span><i style="--c:var(--out)"></i>Saiu</span></div></section>
     <section class="card detail" aria-live="polite"><div class="row between"><span class="d-name">${esc(longName(sel))}</span><b class="d-total ${vals[sel] > 0 ? 'pos' : vals[sel] < 0 ? 'neg' : ''}">${signedEur(vals[sel])}</b></div>
     ${list.length ? list.map(txRow).join('') : `<button type="button" class="btn block addday" data-act="add">${ic('plus')} Adicionar neste dia</button>`}</section>`;
 }
@@ -384,7 +396,7 @@ function heroCard(r, inc, exp, bal, tx) {
     const name = k => byMonth ? monthLabel(k) : pd(k).toLocaleDateString('pt-PT', { day: 'numeric', month: 'long' });
     const data = keys.map((k, i) => [name(k), bigMoney(vals[i]), +pts[i][0].toFixed(2), +pts[i][1].toFixed(2)]);
     const [ex, ey] = pts[pts.length - 1];
-    chart = `<div class="chart" data-scrub="${esc(JSON.stringify(data))}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do saldo"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7c5cff" stop-opacity=".28"/><stop offset="1" stop-color="#7c5cff" stop-opacity="0"/></linearGradient></defs>
+    chart = `<div class="chart" data-scrub="${esc(JSON.stringify(data))}"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do saldo"><defs><linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--primary)" stop-opacity=".28"/><stop offset="1" style="stop-color:var(--primary)" stop-opacity="0"/></linearGradient></defs>
       <path d="${line} L100,100 L0,100Z" fill="url(#bg)"/><path d="${line}" class="ln" vector-effect="non-scaling-stroke"/></svg><i class="cur-line" style="left:${ex}%"></i><i class="cur-dot" style="left:${ex}%;top:${ey}%"></i></div>
       <div class="axis"><span>${byMonth ? monthLabel(keys[0]) : shortDate(keys[0])}</span><span>${byMonth ? monthLabel(keys.at(-1)) : keys.at(-1) === td ? 'Hoje' : shortDate(keys.at(-1))}</span></div>`;
   }
@@ -515,6 +527,109 @@ function viewFixas() {
       : empty('repeat', 'Ainda não há fixas', 'Adiciona a renda, internet, salário… e gera-as todos os meses com um toque.')}
     <button class="btn primary block lg" data-act="genrec" ${rec.length ? '' : 'disabled'}>${ic('zap')} Gerar fixas de ${monthLabel(state.month)}</button>
     <div style="height:12px"></div>${monthNav()}`;
+}
+
+
+// ---------- Casa: empréstimo ----------
+const money0 = (n, cur) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: cur || 'SEK', maximumFractionDigits: 0 }).format(n || 0);
+const numOrNull = v => (v === '' || v == null || isNaN(+v)) ? null : +v;
+const longDate = d => pd(d).toLocaleDateString('pt-PT', { day: 'numeric', month: 'short', year: 'numeric' });
+function loanPoints(l) {
+  const es = [...(l.entries || [])].sort((a, b) => a.date.localeCompare(b.date));
+  return [{ date: l.start, balance: +l.principal }, ...es.map(e => ({ id: e.id, date: e.date, balance: +e.balance, rate: e.rate }))];
+}
+function viewCasa() {
+  const l = state.config.loan;
+  if (!l) return `<section class="card">${empty('home', 'Empréstimo da casa', 'Regista o valor inicial e vai atualizando o capital em dívida. Vês quanto já amortizaste e a evolução.')}
+    <button class="btn primary block lg" data-act="setloan">${ic('plus')} Configurar empréstimo</button></section>`;
+  const cur = l.currency || 'SEK', td = todayStr(), pts = loanPoints(l), last = pts.at(-1), bal = last.balance, P = +l.principal;
+  const paid = P - bal, pct = P ? Math.max(0, Math.min(100, paid / P * 100)) : 0;
+  const yStart = td.slice(0, 4) + '-01-01', atYear = [...pts].reverse().find(p => p.date <= yStart) || pts[0], paidYear = atYear.balance - bal;
+  const rate = numOrNull([...pts].reverse().find(p => numOrNull(p.rate) != null)?.rate) ?? numOrNull(l.rate);
+  const interest = rate != null ? bal * rate / 100 / 12 : null;
+  const months = (pd(last.date) - pd(l.start)) / 864e5 / 30.4375;
+  let eta = '';
+  if (bal <= 0) eta = 'Liquidado 🎉';
+  else if (months >= 1 && paid > 0) {
+    const left = bal / (paid / months), d = new Date(); d.setMonth(d.getMonth() + Math.round(left));
+    eta = `${d.getFullYear()}<em>≈ ${left >= 24 ? Math.round(left / 12) + ' anos' : Math.round(left) + ' meses'} ao ritmo médio até agora</em>`;
+  }
+  const other = cur !== viewCur() ? `<small class="muted"> ≈ ${eur(convert(bal, cur, viewCur()))}</small>` : '';
+  // gráfico: capital em dívida ao longo do tempo (até hoje)
+  let chart = '';
+  const line = pts.length > 1 ? [...pts, ...(td > last.date ? [{ date: td, balance: bal, synth: 1 }] : [])] : [];
+  if (line.length > 1) {
+    const t0 = pd(line[0].date).getTime(), span = (pd(line.at(-1).date).getTime() - t0) || 1, mx = Math.max(...line.map(p => p.balance), 1), mn = Math.min(...line.map(p => p.balance)), lo = Math.max(0, mn - (mx - mn) * .2), rg = (mx - lo) || 1;
+    const xy = p => [(pd(p.date).getTime() - t0) / span * 100, 8 + (1 - (p.balance - lo) / rg) * 84];
+    const path = line.map((p, i) => { const [x, y] = xy(p); return (i ? 'L' : 'M') + x.toFixed(2) + ',' + y.toFixed(2); }).join(' ');
+    const dotsHtml = line.length <= 30 ? pts.map((p, i) => { const [x, y] = xy(p); return `<i class="pt" style="left:${x}%;top:${y}%"></i>`; }).join('') : '';
+    chart = `<div class="lchart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do capital em dívida"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--primary)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--primary)" stop-opacity="0"/></linearGradient></defs>
+      <path d="${path} L100,100 L0,100Z" fill="url(#lg)"/><path d="${path}" class="ln" vector-effect="non-scaling-stroke"/></svg>${dotsHtml}</div>
+      <div class="axis"><span>${longDate(line[0].date)}</span><span>Hoje</span></div>`;
+  }
+  const rows = pts.slice(1).map((p, i) => ({ ...p, prev: pts[i].balance })).reverse();
+  return `<section class="card">
+      <div class="lhead"><div class="k">${esc(l.name)} · capital em dívida</div><div class="lbig">${money0(bal, cur)}</div>${other}</div>
+      <div class="lprog" role="img" aria-label="${Math.round(pct)}% amortizado"><i style="width:${pct}%"></i></div>
+      <div class="lrow"><span><b>${pct.toFixed(1).replace('.', ',')}%</b> amortizado</span><span>de ${money0(P, cur)}</span></div>
+      ${chart}</section>
+    <div class="lgrid">
+      <div class="lstat"><small>Amortizado</small><b>${money0(paid, cur)}</b></div>
+      <div class="lstat"><small>Em ${td.slice(0, 4)}</small><b>${money0(paidYear, cur)}</b></div>
+      ${rate != null ? `<div class="lstat"><small>Taxa de juro</small><b>${String(rate).replace('.', ',')}%</b>${interest != null ? `<em>≈ ${money0(interest, cur)}/mês de juros</em>` : ''}</div>` : ''}
+      ${numOrNull(l.payment) ? `<div class="lstat"><small>Prestação</small><b>${money0(l.payment, cur)}</b><em>por mês</em></div>` : ''}
+      ${eta ? `<div class="lstat" style="grid-column:1/-1"><small>Liquidação estimada</small><b>${eta}</b></div>` : ''}
+    </div>
+    <div class="lbtns"><button class="btn primary block lg" data-act="addentry">${ic('plus')} Atualizar saldo</button><button class="btn block" data-act="setloan">${ic('sliders')} Editar empréstimo</button></div>
+    ${rows.length ? `<div class="day-h"><span>Histórico</span><span></span></div><div class="card list">${rows.map(p => { const d = p.prev - p.balance; return `<button type="button" class="tx" data-editentry="${esc(p.id)}">
+      <span class="tico" style="--c:var(--primary)">${ic('home')}</span>
+      <span class="tmain"><span class="t">${money0(p.balance, cur)}</span><span class="tmeta">${longDate(p.date)}${numOrNull(p.rate) != null ? ' · ' + String(p.rate).replace('.', ',') + '%' : ''}</span></span>
+      <span class="amt">${d ? `<small class="conv ${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '↓ ' : '↑ '}${money0(Math.abs(d), cur)}</small>` : ''}</span></button>`; }).join('')}</div>` : `<p class="fine">Ainda sem atualizações. Carrega em «Atualizar saldo» com o capital em dívida que vês no banco.</p>`}`;
+}
+function loanForm(l) {
+  const c = state.config, isNew = !l;
+  l = l || { name: 'Casa', currency: 'SEK', principal: '', start: '', rate: '', payment: '' };
+  modal(`<form data-form="loan">${sheetHead(isNew ? 'Configurar empréstimo' : 'Editar empréstimo')}
+    <label for="l-name">Nome</label><input id="l-name" name="name" value="${esc(l.name)}" required>
+    <label>Moeda</label>${pick('currency', [...new Set([...c.currencies, 'SEK', l.currency])], l.currency)}
+    <label for="l-p">Valor inicial do empréstimo</label><input id="l-p" name="principal" inputmode="decimal" value="${l.principal}" placeholder="0" required>
+    <label for="l-s">Data de início</label><input id="l-s" type="date" name="start" value="${l.start}" required>
+    <label for="l-r">Taxa de juro anual, % (opcional)</label><input id="l-r" name="rate" inputmode="decimal" value="${l.rate ?? ''}" placeholder="Ex.: 3,5">
+    <label for="l-m">Prestação mensal (opcional)</label><input id="l-m" name="payment" inputmode="decimal" value="${l.payment ?? ''}" placeholder="Ex.: 9 500">
+    <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="delloan" aria-label="Apagar empréstimo">${ic('trash')}</button>`}
+      <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
+}
+async function saveLoan(f) {
+  const principal = Math.abs(parseAmount(f.principal.value));
+  if (!principal || !f.start.value) return toast('Preenche o valor inicial e a data de início', true);
+  const cur = f.currency.value, rate = f.rate.value.trim() === '' ? '' : parseAmount(f.rate.value), payment = f.payment.value.trim() === '' ? '' : Math.abs(parseAmount(f.payment.value));
+  $('#dlg')?.close();
+  await run(() => mutateConfig(c => {
+    c.loan = { ...(c.loan || { entries: [] }), name: f.name.value.trim() || 'Casa', currency: cur, principal, start: f.start.value, rate, payment };
+    if (!c.currencies.includes(cur)) c.currencies.push(cur);
+  }, 'empréstimo'), 'Guardado ✓');
+}
+function entryForm(e) {
+  const l = state.config.loan, isNew = !e, pts = loanPoints(l), last = pts.at(-1);
+  e = e || { date: todayStr(), balance: last.balance, rate: numOrNull(last.rate) ?? l.rate ?? '' };
+  modal(`<form data-form="entry">${sheetHead(isNew ? 'Atualizar saldo' : 'Editar saldo')}
+    <label>Capital em dívida</label>
+    <div class="amount-wrap"><span class="cursym">${sym(l.currency)}</span><input class="amount" name="balance" inputmode="decimal" value="${e.balance}" required ${isNew ? 'autofocus' : ''} aria-label="Capital em dívida"></div>
+    <label for="e-d">Data</label><input id="e-d" type="date" name="date" value="${e.date}" required>
+    <label for="e-r">Taxa de juro atual, % (opcional)</label><input id="e-r" name="rate" inputmode="decimal" value="${e.rate ?? ''}" placeholder="Ex.: 3,5">
+    <input type="hidden" name="id" value="${e.id || ''}">
+    <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="delentry" aria-label="Apagar">${ic('trash')}</button>`}
+      <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
+}
+async function saveEntry(f) {
+  if (f.balance.value.trim() === '') return toast('Indica o capital em dívida', true);
+  const en = { id: f.id.value || uid(), date: f.date.value, balance: Math.abs(parseAmount(f.balance.value)), rate: f.rate.value.trim() === '' ? '' : parseAmount(f.rate.value) };
+  $('#dlg')?.close();
+  await run(() => mutateConfig(c => {
+    c.loan.entries ||= []; const i = c.loan.entries.findIndex(x => x.id === en.id);
+    i >= 0 ? c.loan.entries[i] = en : c.loan.entries.push(en);
+    c.loan.entries.sort((a, b) => a.date.localeCompare(b.date));
+  }, 'saldo do empréstimo'), 'Guardado ✓');
 }
 
 function chips(key, color, noAdd) {
@@ -783,7 +898,7 @@ document.addEventListener('touchend', ptrEnd);
 document.addEventListener('touchcancel', ptrEnd);
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
@@ -808,6 +923,7 @@ document.addEventListener('click', e => {
     if (p.mode === 'month') state.month = (td >= prev.from && td <= prev.to ? td : prev.from).slice(0, 7);
     state.enter = true; return render();
   }
+  if (t.dataset.editentry) { const x = state.config.loan?.entries.find(x => x.id === t.dataset.editentry); return x && entryForm(x); }
   if (t.dataset.edit) { const x = anyTx().find(x => x.id === t.dataset.edit); return x && txForm(x); }
   if (t.dataset.editrec) return recForm(state.config.recurring.find(x => x.id === t.dataset.editrec));
   if (t.dataset.del) { const [k, i] = t.dataset.del.split(':'); const v = state.config[k][+i]; if (k === 'currencies' && state.config.currencies.length <= 1) return toast('Tem de existir pelo menos uma moeda', true); if (!confirm(`Remover "${v}"? (os movimentos antigos mantêm o valor)`)) return;
@@ -829,6 +945,12 @@ document.addEventListener('click', e => {
     case 'showall': localStorage.removeItem(LSH); return render();
     case 'add': return txForm();
     case 'addrec': return recForm();
+    case 'setloan': return loanForm(state.config.loan);
+    case 'addentry': return entryForm();
+    case 'delentry': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta atualização de saldo?')) return; $('#dlg')?.close();
+      return run(() => mutateConfig(c => { c.loan.entries = c.loan.entries.filter(x => x.id !== id); }, 'apaga saldo')); }
+    case 'delloan': { if (!confirm('Apagar o empréstimo e todo o histórico de saldos?')) return; $('#dlg')?.close();
+      return run(() => mutateConfig(c => { c.loan = null; }, 'apaga empréstimo')); }
     case 'refresh': state.months = {}; return refresh();
     case 'close': return $('#dlg')?.close();
     case 'deltx': { const f = $('#dlg form'); return delTx(f.id.value, f.oldmonth.value); }
@@ -841,7 +963,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   const f = e.target; if (!f.dataset.form) return; e.preventDefault();
-  ({ login: doLogin, tx: saveTx, rec: saveRec })[f.dataset.form](f);
+  ({ login: doLogin, tx: saveTx, rec: saveRec, loan: saveLoan, entry: saveEntry })[f.dataset.form](f);
 });
 document.addEventListener('input', e => {
   const k = e.target.dataset.filter; if (!k) return;
