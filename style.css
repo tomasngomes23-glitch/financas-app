@@ -441,3 +441,22 @@ body::before{content:none}
 .lstat.wide{grid-column:1/-1}
 .lstat.wide b{font-size:1.8rem;letter-spacing:-.04em}
 .lstat .tip{margin-top:6px;padding-top:6px;border-top:1px solid var(--line)}
+
+/* ===== Contas v2: logos, ações redondas, distribuição ===== */
+.logo{display:grid;place-items:center;width:48px;height:48px;border-radius:15px;background:var(--bg);color:var(--fg);font-weight:800;font-size:1.15rem;flex:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.12)}
+.logo svg{width:26px;height:26px}
+.logo.txt.long{font-size:.82rem;letter-spacing:-.02em}
+.logo.sm{width:32px;height:32px;border-radius:10px;font-size:.8rem}.logo.sm svg{width:18px;height:18px}.logo.sm.txt.long{font-size:.55rem}
+.logos2{display:flex;flex:none;width:52px}.logos2 .logo+.logo{margin-left:-12px;box-shadow:0 0 0 2px var(--surface-solid,#e8edf4)}
+.h-sub{text-align:center;margin-top:2px;font-size:.82rem;font-weight:600;color:rgba(255,255,255,.7)}
+.qa{display:flex;justify-content:center;gap:34px;margin:6px 0 18px}
+.qa button{display:flex;flex-direction:column;align-items:center;gap:8px;border:0;background:none;color:#fff;font-size:.8rem;font-weight:600}
+.qa .c{display:grid;place-items:center;width:58px;height:58px;border-radius:50%;background:var(--surface);border:1px solid var(--edge);box-shadow:var(--glow);color:var(--text);transition:transform .14s}
+.qa .c .ic{width:24px;height:24px}.qa button:active .c{transform:scale(.92)}
+.dist{display:flex;gap:3px;height:14px;border-radius:99px;overflow:hidden}
+.dist i{display:block;flex:var(--w) 1 0;min-width:6px;background:var(--c);border-radius:4px}
+.dleg{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:12px;font-size:.82rem;color:var(--muted)}
+.dleg span{display:inline-flex;align-items:center;gap:6px}.dleg i{width:9px;height:9px;border-radius:50%;background:var(--c)}.dleg b{color:var(--text)}
+.accs .tx{min-height:72px}
+.accs .amt{font-size:1.05rem;font-weight:800;letter-spacing:-.02em}
+.picks.accp button{display:inline-flex;align-items:center;gap:8px;padding:0 16px 0 5px;min-height:46px}
