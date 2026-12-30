@@ -412,3 +412,4 @@ body::before{content:none}
 .h-modes.two{grid-template-columns:1fr 1fr;margin-bottom:10px}
 .h-modes.two button{display:flex;align-items:center;justify-content:center;gap:8px}
 .h-modes.two .ic{width:18px;height:18px}
+.silk canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
