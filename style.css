@@ -1,29 +1,27 @@
 @font-face{font-family:'Inter';src:url('fonts/inter.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
-/* ===== Tokens (vidro sobre azul-acinzentado, como a Revolut) ===== */
+/* ===== Tokens (seda azul em movimento, topo escuro, cartões de vidro) ===== */
 :root{
   color-scheme:light dark;
-  --bg:#b4c4da;--top:#9db0cb;--sheet:rgba(246,248,252,.94);
-  --surface:rgba(255,255,255,.62);--surface-2:rgba(20,40,80,.08);
+  --bg:#7d91b2;--top:#03050a;--sheet:rgba(246,248,252,.95);
+  --surface:rgba(255,255,255,.74);--surface-2:rgba(20,40,80,.08);
   --text:#0e1a2b;--muted:#4b5d77;--line:rgba(20,40,80,.12);--track:rgba(20,40,80,.14);
-  --edge:rgba(255,255,255,.72);--glow:0 10px 30px rgba(30,60,110,.12),inset 0 1px 0 rgba(255,255,255,.5);
-  --navbg:rgba(255,255,255,.74);--navon:rgba(20,40,80,.10);
+  --edge:rgba(255,255,255,.75);--glow:0 10px 30px rgba(10,25,60,.18),inset 0 1px 0 rgba(255,255,255,.5);
+  --navbg:rgba(255,255,255,.84);--navon:rgba(20,40,80,.10);
   --primary:#0b5fe0;--primary-ink:#fff;--in:#04876a;--out:#d43347;--warn:#b86e00;
   --grad:#0b5fe0;--seg-in:#04876a;--seg-out:#d43347;
   --shadow:none;--radius:24px;
-  --page:linear-gradient(180deg,#9db0cb 0%,#aebfd6 38%,#c3d0e1 100%);
-  --folds:linear-gradient(115deg,transparent 18%,rgba(255,255,255,.26) 36%,transparent 54%,rgba(80,110,160,.16) 72%,transparent 90%),
-    radial-gradient(560px 420px at 85% 26%,rgba(255,255,255,.34),transparent 70%),radial-gradient(520px 460px at 5% 58%,rgba(90,120,170,.22),transparent 70%);
+  --silk:linear-gradient(180deg,#0a1220 0%,#33466a 24%,#6f84a6 52%,#97aac6 80%,#a8b9d1 100%);
+  --s1:rgba(255,255,255,.42);--s2:rgba(25,55,110,.5);--s3:rgba(255,255,255,.34);
 }
 @media (prefers-color-scheme:dark){
-  :root{--bg:#0f1829;--top:#0d1626;--sheet:rgba(20,31,50,.95);
-    --surface:rgba(255,255,255,.075);--surface-2:rgba(255,255,255,.10);
+  :root{--bg:#0a1324;--sheet:rgba(20,31,50,.96);
+    --surface:rgba(255,255,255,.08);--surface-2:rgba(255,255,255,.10);
     --text:#eef3fb;--muted:#93a4bf;--line:rgba(255,255,255,.10);--track:rgba(255,255,255,.14);
     --edge:rgba(255,255,255,.11);--glow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06);
-    --navbg:rgba(28,40,62,.78);--navon:rgba(255,255,255,.12);
+    --navbg:rgba(24,36,58,.85);--navon:rgba(255,255,255,.12);
     --primary:#5b9bff;--in:#2fd6a5;--out:#ff7480;--warn:#ffb020;--seg-in:#13a37d;--seg-out:#e04a5c;
-    --page:linear-gradient(180deg,#0d1626 0%,#122038 42%,#0b1220 100%);
-    --folds:linear-gradient(115deg,transparent 18%,rgba(120,160,230,.10) 36%,transparent 54%,rgba(70,100,160,.12) 72%,transparent 90%),
-      radial-gradient(560px 420px at 85% 26%,rgba(110,150,225,.16),transparent 70%),radial-gradient(520px 460px at 5% 58%,rgba(60,90,150,.16),transparent 70%)}
+    --silk:linear-gradient(180deg,#03050a 0%,#0b1730 34%,#0c1a33 66%,#070d18 100%);
+    --s1:rgba(110,150,230,.20);--s2:rgba(50,85,150,.32);--s3:rgba(120,160,235,.14)}
 }
 
 /* ===== Base ===== */
@@ -346,23 +344,44 @@ main.enter .tx{animation:slide .45s ease both}
 .flow b{display:block}
 .dots{height:7px}.dots u{width:7px;height:7px}
 
-/* ===== Vidro ===== */
-body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--folds),var(--page),var(--bg)}
-.card,.stat,.flow>div,.lstat,.h-modes,.icon-btn,.cur,.search input,.pills select,.reviewbar,.empty .ic{
-  border:1px solid var(--edge);box-shadow:var(--glow);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5)}
-.icon-btn.flat{border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;background:none}
+/* ===== Fundo em movimento (seda) ===== */
+.silk{position:fixed;inset:0;z-index:-2;overflow:hidden;background:var(--silk);pointer-events:none}
+.silk i{position:absolute;left:-35%;width:170%;height:58%;border-radius:50%;will-change:transform}
+.silk i:nth-child(1){top:6%;background:radial-gradient(closest-side,var(--s1),transparent);animation:silk1 27s ease-in-out infinite alternate}
+.silk i:nth-child(2){top:34%;background:radial-gradient(closest-side,var(--s2),transparent);animation:silk2 34s ease-in-out infinite alternate}
+.silk i:nth-child(3){top:58%;background:radial-gradient(closest-side,var(--s3),transparent);animation:silk3 41s ease-in-out infinite alternate}
+.silk::after{content:"";position:absolute;inset:0;opacity:.7;background:
+  repeating-linear-gradient(45deg,rgba(255,255,255,.035) 0 1px,transparent 1px 3px),repeating-linear-gradient(-45deg,rgba(0,0,0,.05) 0 1px,transparent 1px 3px)}
+@keyframes silk1{from{transform:translate3d(-9%,-4%,0) rotate(-10deg) scale(1)}to{transform:translate3d(11%,7%,0) rotate(7deg) scale(1.18)}}
+@keyframes silk2{from{transform:translate3d(10%,3%,0) rotate(8deg) scale(1.1)}to{transform:translate3d(-12%,-6%,0) rotate(-9deg) scale(.95)}}
+@keyframes silk3{from{transform:translate3d(-7%,5%,0) rotate(6deg) scale(.95)}to{transform:translate3d(9%,-5%,0) rotate(-6deg) scale(1.2)}}
+/* zona escura no topo (rola com a página), como na Revolut */
+html{background:var(--bg)}
+body{position:relative;background:transparent}
+body::before{content:"";position:absolute;top:0;left:0;right:0;height:640px;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,#03050a 0%,rgba(8,16,32,.96) 30%,rgba(14,27,50,.7) 62%,rgba(14,27,50,0) 100%)}
+
+/* texto branco sobre a zona escura */
+.top .ttl,.h-nav,.monthnav .m,.hero .h-when,.hero-v,.hero .axis,.login-hero h1{color:#fff}
+.h-nav button,.monthnav .icon-btn.flat{color:rgba(255,255,255,.78)}
+.hero-v small,.login-hero p{color:rgba(255,255,255,.72)}
+.hero-v.neg{color:#ff8f9a}
+.hero{--primary:#a9ccff;--bg:#0b1527}
+
+/* vidro (sem desfoque nos cartões, para poupar bateria com o fundo em movimento) */
+.card,.stat,.flow>div,.lstat,.h-modes,.icon-btn,.cur,.search input,.pills select,.reviewbar,.empty .ic{border:1px solid var(--edge);box-shadow:var(--glow)}
+.icon-btn.flat{border:0;box-shadow:none;background:none}
 .chip,.picks button,.seg{border-color:transparent}
 .h-modes button.on{background:var(--text);color:var(--bg)}
 .icon-btn.on{background:var(--primary);border-color:transparent}
-/* saldo centrado, grande */
 .hero .h-when{text-align:center;margin-top:4px}
 .hero-v{text-align:center;font-size:clamp(2.7rem,13.5vw,3.7rem);font-weight:700;letter-spacing:-.045em}
 .hero .foot{justify-content:center;gap:18px}
-/* barra de baixo: pílula flutuante */
 .tabs{bottom:max(12px,env(safe-area-inset-bottom));width:min(616px,calc(100% - 24px));padding:6px;border:1px solid var(--edge);border-radius:36px;
-  background:var(--navbg);-webkit-backdrop-filter:blur(26px) saturate(1.8);backdrop-filter:blur(26px) saturate(1.8);box-shadow:var(--glow)}
+  background:var(--navbg);-webkit-backdrop-filter:blur(22px) saturate(1.6);backdrop-filter:blur(22px) saturate(1.6);box-shadow:var(--glow)}
 .tabs>button{border-radius:28px}
 .tabs>button.on{color:var(--text);background:var(--navon)}
 .fab{bottom:calc(92px + env(safe-area-inset-bottom));right:max(18px,calc((100vw - 616px)/2 + 6px))}
-dialog{-webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6);border-top:1px solid var(--edge)}
+dialog{-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);border-top:1px solid var(--edge)}
 .skel{background:linear-gradient(90deg,var(--surface),var(--surface-2),var(--surface));background-size:200% 100%}
+@media (prefers-color-scheme:light){.hero .foot{color:#12233c}.hero .foot b{color:#000}}
