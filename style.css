@@ -1,17 +1,29 @@
 @font-face{font-family:'Inter';src:url('fonts/inter.woff2') format('woff2');font-weight:100 900;font-style:normal;font-display:swap}
-/* ===== Tokens (estilo Revolut: plano, preto/branco, azul) ===== */
+/* ===== Tokens (vidro sobre azul-acinzentado, como a Revolut) ===== */
 :root{
   color-scheme:light dark;
-  --bg:#fff;--top:#fff;--sheet:#fff;--surface:#f4f5f7;--surface-2:#e9ebee;--text:#191c1f;--muted:#6f7479;--line:#e6e8eb;--track:#e1e4e8;
-  --primary:#0666eb;--primary-ink:#fff;--in:#00a87e;--out:#e23b4a;--warn:#d98200;
-  --grad:#0666eb;
-  --seg-in:#00a87e;--seg-out:#e23b4a;
-  --shadow:none;
-  --radius:20px;
+  --bg:#b4c4da;--top:#9db0cb;--sheet:rgba(246,248,252,.94);
+  --surface:rgba(255,255,255,.62);--surface-2:rgba(20,40,80,.08);
+  --text:#0e1a2b;--muted:#4b5d77;--line:rgba(20,40,80,.12);--track:rgba(20,40,80,.14);
+  --edge:rgba(255,255,255,.72);--glow:0 10px 30px rgba(30,60,110,.12),inset 0 1px 0 rgba(255,255,255,.5);
+  --navbg:rgba(255,255,255,.74);--navon:rgba(20,40,80,.10);
+  --primary:#0b5fe0;--primary-ink:#fff;--in:#04876a;--out:#d43347;--warn:#b86e00;
+  --grad:#0b5fe0;--seg-in:#04876a;--seg-out:#d43347;
+  --shadow:none;--radius:24px;
+  --page:linear-gradient(180deg,#9db0cb 0%,#aebfd6 38%,#c3d0e1 100%);
+  --folds:linear-gradient(115deg,transparent 18%,rgba(255,255,255,.26) 36%,transparent 54%,rgba(80,110,160,.16) 72%,transparent 90%),
+    radial-gradient(560px 420px at 85% 26%,rgba(255,255,255,.34),transparent 70%),radial-gradient(520px 460px at 5% 58%,rgba(90,120,170,.22),transparent 70%);
 }
 @media (prefers-color-scheme:dark){
-  :root{--bg:#000;--top:#000;--sheet:#17191c;--surface:#16181b;--surface-2:#25282c;--text:#f5f6f7;--muted:#8d9298;--line:#25282c;--track:#2a2d32;
-    --primary:#4a90ff;--in:#2fd6a5;--out:#ff6b75;--warn:#ffb020;--shadow:none}
+  :root{--bg:#0f1829;--top:#0d1626;--sheet:rgba(20,31,50,.95);
+    --surface:rgba(255,255,255,.075);--surface-2:rgba(255,255,255,.10);
+    --text:#eef3fb;--muted:#93a4bf;--line:rgba(255,255,255,.10);--track:rgba(255,255,255,.14);
+    --edge:rgba(255,255,255,.11);--glow:0 10px 30px rgba(0,0,0,.35),inset 0 1px 0 rgba(255,255,255,.06);
+    --navbg:rgba(28,40,62,.78);--navon:rgba(255,255,255,.12);
+    --primary:#5b9bff;--in:#2fd6a5;--out:#ff7480;--warn:#ffb020;--seg-in:#13a37d;--seg-out:#e04a5c;
+    --page:linear-gradient(180deg,#0d1626 0%,#122038 42%,#0b1220 100%);
+    --folds:linear-gradient(115deg,transparent 18%,rgba(120,160,230,.10) 36%,transparent 54%,rgba(70,100,160,.12) 72%,transparent 90%),
+      radial-gradient(560px 420px at 85% 26%,rgba(110,150,225,.16),transparent 70%),radial-gradient(520px 460px at 5% 58%,rgba(60,90,150,.16),transparent 70%)}
 }
 
 /* ===== Base ===== */
@@ -333,3 +345,24 @@ main.enter .tx{animation:slide .45s ease both}
 .conv.pos{color:var(--in)}.conv.neg{color:var(--out)}
 .flow b{display:block}
 .dots{height:7px}.dots u{width:7px;height:7px}
+
+/* ===== Vidro ===== */
+body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:var(--folds),var(--page),var(--bg)}
+.card,.stat,.flow>div,.lstat,.h-modes,.icon-btn,.cur,.search input,.pills select,.reviewbar,.empty .ic{
+  border:1px solid var(--edge);box-shadow:var(--glow);-webkit-backdrop-filter:blur(18px) saturate(1.5);backdrop-filter:blur(18px) saturate(1.5)}
+.icon-btn.flat{border:0;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;background:none}
+.chip,.picks button,.seg{border-color:transparent}
+.h-modes button.on{background:var(--text);color:var(--bg)}
+.icon-btn.on{background:var(--primary);border-color:transparent}
+/* saldo centrado, grande */
+.hero .h-when{text-align:center;margin-top:4px}
+.hero-v{text-align:center;font-size:clamp(2.7rem,13.5vw,3.7rem);font-weight:700;letter-spacing:-.045em}
+.hero .foot{justify-content:center;gap:18px}
+/* barra de baixo: pílula flutuante */
+.tabs{bottom:max(12px,env(safe-area-inset-bottom));width:min(616px,calc(100% - 24px));padding:6px;border:1px solid var(--edge);border-radius:36px;
+  background:var(--navbg);-webkit-backdrop-filter:blur(26px) saturate(1.8);backdrop-filter:blur(26px) saturate(1.8);box-shadow:var(--glow)}
+.tabs>button{border-radius:28px}
+.tabs>button.on{color:var(--text);background:var(--navon)}
+.fab{bottom:calc(92px + env(safe-area-inset-bottom));right:max(18px,calc((100vw - 616px)/2 + 6px))}
+dialog{-webkit-backdrop-filter:blur(28px) saturate(1.6);backdrop-filter:blur(28px) saturate(1.6);border-top:1px solid var(--edge)}
+.skel{background:linear-gradient(90deg,var(--surface),var(--surface-2),var(--surface));background-size:200% 100%}
