@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v17';
+const APP_VERSION = 'v18';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -302,7 +302,8 @@ function setupView() {
 }
 
 function shell() {
-  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], ['cal', 'calendar', 'Calendário'], ['fixas', 'repeat', 'Fixas'], ['casa', 'home', 'Casa']];
+  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], null, ['fixas', 'repeat', 'Fixas'], ['casa', 'home', 'Casa']];
+  const isOn = k => k === 'mov' ? ['mov', 'cal'].includes(state.tab) : state.tab === k;
   const titles = { casa: 'Casa', cal: 'Calendário', resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
   state.missingRate.clear();
   const body = !state.config ? skeleton() : ({ casa: viewCasa, cal: viewCal, resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
@@ -313,10 +314,12 @@ function shell() {
     </header>
     ${state.missingRate.size ? `<div class="warn">${ic('zap')}<span>Sem taxa de câmbio para <b>${[...state.missingRate].map(esc).join(', ')}</b> — os totais podem estar errados. Define-a em Definições › Moedas.</span></div>` : ''}
     <main class="${state.enter ? 'enter' : ''}">${body}</main>
-    <nav class="tabs" aria-label="Navegação"><div class="pill">${tabs.map(t => `<button class="${state.tab === t[0] ? 'on' : ''}" data-tab="${t[0]}" ${state.tab === t[0] ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</div>
-      ${state.config ? `<button class="add" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}</nav>`;
+    <nav class="tabs" aria-label="Navegação"><div class="pill">${tabs.map(t => !t ? `<div class="mid">${state.config ? `<button class="add" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}</div>` : `<button class="${isOn(t[0]) ? 'on' : ''}" data-tab="${t[0]}" ${isOn(t[0]) ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</div></nav>`;
 }
 
+const viewTog = cur => `<div class="h-modes two" role="tablist"><button type="button" class="${cur === 'mov' ? 'on' : ''}" data-tab="mov" aria-pressed="${cur === 'mov'}">${ic('list')} Lista</button><button type="button" class="${cur === 'cal' ? 'on' : ''}" data-tab="cal" aria-pressed="${cur === 'cal'}">${ic('calendar')} Calendário</button></div>`;
+const viewMov = () => viewTog('mov') + viewMovList();
+const viewCal = () => viewTog('cal') + viewCalInner();
 const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="mprev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="mnext" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
 
 // ---------- período: semana / mês / ano / datas à escolha ----------
@@ -351,7 +354,7 @@ function periodBar() {
 
 const shortNum = v => v >= 1000 ? (v / 1000).toLocaleString('pt-PT', { maximumFractionDigits: 1 }) + 'k' : String(Math.max(1, Math.round(v)));
 
-function viewCal() {
+function viewCalInner() {
   const m = state.month, all = state.months[m];
   if (!all) { ensureMonth(m); return monthNav() + skeleton(); }
   const days = Array.from({ length: +lastDay(m).slice(8) }, (_, i) => `${m}-${String(i + 1).padStart(2, '0')}`);
@@ -491,7 +494,7 @@ const txRow = t => `<button type="button" class="tx" data-edit="${esc(t.id)}">
       <span class="tmain"><span class="t">${esc(t.description || t.section)}</span><span class="tmeta">${t.review ? '<b class="rev">Rever</b> · ' : ''}${esc(t.section)} · ${esc(t.type)} · ${esc(t.who)}${t.auto ? ' · ' + ic('zap', 'mini') : ''}</span></span>
       <span class="amt ${t.kind === 'receita' ? 'pos' : ''}">${t.kind === 'receita' ? '+' : '−'}${money(t.amount, t.currency)}${(t.currency || 'EUR') !== viewCur() ? `<small class="conv">≈ ${eur(conv(t))}</small>` : ''}</span></button>`;
 
-function viewMov() {
+function viewMovList() {
   const tx = periodTx();
   if (!tx) return periodBar() + skeleton();
   const f = state.filter, c = state.config;
@@ -879,11 +882,11 @@ document.addEventListener('click', e => {
 let pt = null;
 const standalone = () => navigator.standalone || matchMedia('(display-mode:standalone)').matches;
 function ptrEl() { let el = $('#ptr'); if (!el) { el = document.createElement('div'); el.id = 'ptr'; el.innerHTML = ic('refresh'); document.body.append(el); } return el; }
-document.addEventListener('touchstart', e => { pt = standalone() && window.scrollY <= 0 && e.touches.length === 1 && !document.querySelector('dialog[open]') ? { y: e.touches[0].clientY, d: 0 } : null; }, { passive: true });
+document.addEventListener('touchstart', e => { pt = standalone() && ($('#app')?.scrollTop || 0) <= 0 && e.touches.length === 1 && !document.querySelector('dialog[open]') ? { y: e.touches[0].clientY, d: 0 } : null; }, { passive: true });
 document.addEventListener('touchmove', e => {
   if (!pt || sw?.on) return;
   const d = e.touches[0].clientY - pt.y;
-  if (d <= 0 || window.scrollY > 0) { pt.d = 0; ptrEl().style.opacity = 0; return; }
+  if (d <= 0 || ($('#app')?.scrollTop || 0) > 0) { pt.d = 0; ptrEl().style.opacity = 0; return; }
   pt.d = d;
   const el = ptrEl(); el.className = d > 90 ? 'go' : '';
   el.style.opacity = Math.min(1, d / 70); el.style.transform = `translate(-50%,${Math.min(d, 120) * .55}px) rotate(${d * 3}deg)`;

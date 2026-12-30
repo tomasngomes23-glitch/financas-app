@@ -386,3 +386,23 @@ body::before{content:"";position:absolute;top:0;left:0;right:0;height:640px;z-in
 dialog{-webkit-backdrop-filter:blur(24px) saturate(1.5);backdrop-filter:blur(24px) saturate(1.5);border-top:1px solid var(--edge)}
 .skel{background:linear-gradient(90deg,var(--surface),var(--surface-2),var(--surface));background-size:200% 100%}
 @media (prefers-color-scheme:light){.hero .foot{color:#12233c}.hero .foot b{color:#000}}
+
+/* ===== Scroll dentro da app (o fundo fica sempre atrás, também no "elástico" do iPhone) ===== */
+html,body{height:100%;overflow:hidden}
+body{min-height:0}
+body::before{content:none}
+#app{position:fixed;inset:0;max-width:none;margin:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;
+  padding:max(8px,env(safe-area-inset-top)) 18px calc(150px + env(safe-area-inset-bottom))}
+#app>header,#app>main,#app>.warn{max-width:604px;margin-left:auto;margin-right:auto}
+#app::before{content:"";position:absolute;top:0;left:0;right:0;height:640px;z-index:-1;pointer-events:none;
+  background:linear-gradient(180deg,#03050a 0%,rgba(8,16,32,.96) 30%,rgba(14,27,50,.7) 62%,rgba(14,27,50,0) 100%)}
+/* menu: pílula com o + no centro */
+.tabs{display:block}
+.tabs .pill{display:grid;grid-template-columns:1fr 1fr 80px 1fr 1fr;width:100%;padding:6px 4px}
+.mid{display:flex;justify-content:center;align-items:flex-start}
+.tabs .add{width:62px;height:62px;margin-top:-34px;border:0;box-shadow:0 8px 22px color-mix(in srgb,var(--primary) 45%,transparent),0 0 0 6px var(--navbg)}
+.tabs .add .ic{width:28px;height:28px}
+.pill>button{font-size:.66rem}
+.h-modes.two{grid-template-columns:1fr 1fr;margin-bottom:10px}
+.h-modes.two button{display:flex;align-items:center;justify-content:center;gap:8px}
+.h-modes.two .ic{width:18px;height:18px}
