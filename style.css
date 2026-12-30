@@ -2,7 +2,7 @@
 /* ===== Tokens ===== */
 :root{
   color-scheme:light dark;
-  --bg:#f4f2fc;--surface:#fff;--surface-2:#f0eefa;--text:#1a1533;--muted:#706b8c;--line:#e9e6f5;--track:#eeebf8;
+  --bg:#f4f2fc;--top:#ece6fb;--surface:#fff;--surface-2:#f0eefa;--text:#1a1533;--muted:#706b8c;--line:#e9e6f5;--track:#eeebf8;
   --primary:#6c47ff;--primary-ink:#fff;--in:#0b9e75;--out:#e8466b;--warn:#d98200;
   --grad:linear-gradient(135deg,#6c47ff 0%,#a44bf0 50%,#ff6b8b 100%);
   --seg-in:#0b9e75;--seg-out:#e8466b;
@@ -10,7 +10,7 @@
   --radius:26px;
 }
 @media (prefers-color-scheme:dark){
-  :root{--bg:#100d1f;--surface:#1a1630;--surface-2:#252040;--text:#f1effc;--muted:#a19bc0;--line:#2c2749;--track:#2a2547;
+  :root{--bg:#100d1f;--top:#100d1f;--surface:#1a1630;--surface-2:#252040;--text:#f1effc;--muted:#a19bc0;--line:#2c2749;--track:#2a2547;
     --primary:#8b6dff;--in:#3ddcab;--out:#ff7d9c;--warn:#ffb020;--shadow:0 8px 28px rgba(0,0,0,.3)}
 }
 
@@ -22,14 +22,7 @@ html{min-height:100%;overscroll-behavior-y:none}
 body{min-height:100dvh;background:transparent}
 /* fundo fixo que cobre o ecrã todo (também por baixo da barra de estado e do indicador do iPhone) */
 body::before{content:"";position:fixed;inset:0;z-index:-1;pointer-events:none;background:
-  linear-gradient(var(--bg) 0,rgba(0,0,0,0) 110px),radial-gradient(700px 360px at 0% -80px,rgba(124,92,255,.16),transparent),radial-gradient(600px 340px at 100% 0,rgba(255,107,139,.13),transparent),var(--bg)}
-/* iPhone (app instalada): a barra de estado tem texto branco, por isso o topo funde do roxo para o fundo */
-@supports (-webkit-touch-callout:none){
-  @media (display-mode:standalone) and (prefers-color-scheme:light){
-    body::after{content:"";position:fixed;left:0;right:0;top:0;height:calc(env(safe-area-inset-top) + 28px);z-index:4;pointer-events:none;
-      background:linear-gradient(#6c47ff 0,rgba(108,71,255,.92) env(safe-area-inset-top),rgba(164,75,240,0))}
-  }
-}
+  linear-gradient(var(--top) 0,rgba(0,0,0,0) 120px),radial-gradient(700px 360px at 0% -80px,rgba(124,92,255,.16),transparent),radial-gradient(600px 340px at 100% 0,rgba(255,107,139,.13),transparent),var(--bg)}
 #app{max-width:640px;margin:0 auto;padding:max(8px,env(safe-area-inset-top)) 18px calc(128px + env(safe-area-inset-bottom))}
 h1,h2,h3,p{margin:0}
 button{font:inherit;color:inherit;cursor:pointer}
