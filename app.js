@@ -5,7 +5,7 @@
  * Login = token GitHub (fine-grained, só com acesso ao repo de dados).
  * Nada fica guardado no dispositivo além das credenciais (localStorage) e cache. */
 
-const APP_VERSION = 'v20';
+const APP_VERSION = 'v21';
 // ---------- utils ----------
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -36,13 +36,14 @@ const DEFAULT_CONFIG = {
   rates: {}, // taxas manuais: unidades da moeda por 1 EUR
   rules: [], // [{match:'continente', section, type}] — categorização automática por comerciante
   cards: {}, // {'Nordea Visa': {currency:'SEK'}} — moeda por defeito de cada cartão do Wallet
+  accounts: [], // contas: [{id,name,currency,opening,openDate}] — saldo = opening + movimentos ligados à conta desde openDate
   loan: null // empréstimo da casa: {name,currency,principal,start,rate,payment,entries:[{id,date,balance,rate}]}
 };
 
 // ---------- estado ----------
 const LS = 'financas.login';
 let S = JSON.parse(localStorage.getItem(LS) || 'null'); // {repo, branch, token, who}
-const state = { tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: true, config: null, months: {}, filter: { q: '', section: '', type: '', review: false }, busy: 0, missingRate: new Set() };
+const state = { transfers: [], tab: 'resumo', month: ymOf(new Date()), period: { mode: 'month', weekStart: null, year: new Date().getFullYear(), from: '', to: '' }, enter: true, config: null, months: {}, filter: { q: '', section: '', type: '', review: false }, busy: 0, missingRate: new Set() };
 
 // ---------- moedas & câmbio ----------
 const LSV = 'financas.view', LSR = 'financas.rates', LSL = 'financas.lastcur';
@@ -172,7 +173,7 @@ async function processInbox() {
     if (card && !state.config.cards?.[card]) newCards[card] = { currency };
     const rule = applyRule(d.merchant);
     items.push({ file: f.name, sha: fr.sha, tx: { id, kind: 'despesa', currency, amount, description: String(d.merchant || 'Apple Pay').trim(), merchant: String(d.merchant || '').trim(),
-      date: localDate(d.date), section: rule?.section || 'Outros', type: rule?.type || 'Variável', who: d.who || S.who, notes: card ? 'Cartão: ' + card : '', auto: true, review: !rule, updated: new Date().toISOString() } });
+      date: localDate(d.date), section: rule?.section || 'Outros', type: rule?.type || 'Variável', who: d.who || S.who, notes: card ? 'Cartão: ' + card : '', account: matchAccount(card), auto: true, review: !rule, updated: new Date().toISOString() } });
   }
   const byM = {}; items.forEach(i => (byM[i.tx.date.slice(0, 7)] ||= []).push(i.tx));
   for (const [m, arr] of Object.entries(byM)) // ids determinísticos: se o outro telemóvel processar ao mesmo tempo, não duplica
@@ -194,7 +195,7 @@ async function loadMonth(m) {
   const r = await readFile(`data/${m}.json`);
   state.months[m] = r ? (r.data.transactions || []) : [];
 }
-const refresh = () => run(async () => { await loadConfig(); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); });
+const refresh = () => run(async () => { await loadConfig(); await loadTransfers().catch(e => console.error(e)); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); });
 
 // ---------- login ----------
 async function doLogin(form) {
@@ -302,11 +303,11 @@ function setupView() {
 }
 
 function shell() {
-  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], null, ['fixas', 'repeat', 'Fixas'], ['casa', 'home', 'Casa']];
-  const isOn = k => k === 'mov' ? ['mov', 'cal'].includes(state.tab) : state.tab === k;
-  const titles = { casa: 'Casa', cal: 'Calendário', resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
+  const tabs = [['resumo', 'chart', 'Resumo'], ['mov', 'list', 'Movimentos'], null, ['contas', 'wallet', 'Contas'], ['casa', 'home', 'Casa']];
+  const isOn = k => k === 'mov' ? ['mov', 'cal', 'fixas'].includes(state.tab) : state.tab === k;
+  const titles = { contas: 'Contas', casa: 'Casa', cal: 'Calendário', resumo: 'Resumo', mov: 'Movimentos', fixas: 'Fixas', def: 'Definições' };
   state.missingRate.clear();
-  const body = !state.config ? skeleton() : ({ casa: viewCasa, cal: viewCal, resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
+  const body = !state.config ? skeleton() : ({ contas: viewContas, casa: viewCasa, cal: viewCal, resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
   return `<header class="top">
       <div class="who"><h1 class="ttl">${titles[state.tab]}</h1></div>
       <div class="row" style="gap:8px">${state.config?.currencies.length > 1 ? `<select class="cur" data-viewcur aria-label="Moeda de visualização">${state.config.currencies.map(c => `<option ${c === viewCur() ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
@@ -317,9 +318,10 @@ function shell() {
     <nav class="tabs" aria-label="Navegação"><div class="pill">${tabs.map(t => !t ? `<div class="mid">${state.config ? `<button class="add" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}</div>` : `<button class="${isOn(t[0]) ? 'on' : ''}" data-tab="${t[0]}" ${isOn(t[0]) ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</div></nav>`;
 }
 
-const viewTog = cur => `<div class="h-modes two" role="tablist"><button type="button" class="${cur === 'mov' ? 'on' : ''}" data-tab="mov" aria-pressed="${cur === 'mov'}">${ic('list')} Lista</button><button type="button" class="${cur === 'cal' ? 'on' : ''}" data-tab="cal" aria-pressed="${cur === 'cal'}">${ic('calendar')} Calendário</button></div>`;
+const viewTog = cur => `<div class="h-modes three" role="tablist">${[['mov', 'list', 'Lista'], ['cal', 'calendar', 'Calendário'], ['fixas', 'repeat', 'Fixas']].map(([k, i, l]) => `<button type="button" class="${cur === k ? 'on' : ''}" data-tab="${k}" aria-pressed="${cur === k}">${ic(i)} ${l}</button>`).join('')}</div>`;
 const viewMov = () => viewTog('mov') + viewMovList();
 const viewCal = () => viewTog('cal') + viewCalInner();
+const viewFixas = () => viewTog('fixas') + viewFixasInner();
 const monthNav = () => `<div class="monthnav"><button class="icon-btn flat" data-act="mprev" aria-label="Mês anterior">${ic('chevL')}</button><div class="m">${monthLabel(state.month)}</div><button class="icon-btn flat" data-act="mnext" aria-label="Mês seguinte">${ic('chevR')}</button></div>`;
 
 // ---------- período: semana / mês / ano / datas à escolha ----------
@@ -517,7 +519,7 @@ function viewMovList() {
   }).join('') : empty('inbox', tx.length ? 'Nada encontrado' : 'Sem movimentos', tx.length ? 'Tenta limpar a pesquisa ou os filtros.' : 'Carrega no + para adicionar o primeiro.')}`;
 }
 
-function viewFixas() {
+function viewFixasInner() {
   const rec = state.config.recurring;
   const out = sum(rec.filter(r => r.kind !== 'receita')), inn = sum(rec.filter(r => r.kind === 'receita'));
   return `<section class="card"><div class="row between">
@@ -532,6 +534,126 @@ function viewFixas() {
     <div style="height:12px"></div>${monthNav()}`;
 }
 
+
+
+// ---------- Contas e transferências ----------
+const LSA = 'financas.lastacc';
+const lastAcc = () => { const l = localStorage.getItem(LSA); return state.config.accounts.some(a => a.id === l) ? l : ''; };
+const accById = id => state.config.accounts.find(a => a.id === id);
+const matchAccount = card => { const k = String(card || '').trim().toLowerCase(); if (!k) return ''; return state.config.accounts.find(a => a.name.toLowerCase() === k || k.includes(a.name.toLowerCase()))?.id || ''; };
+const round2 = n => Math.round(n * 100) / 100;
+async function loadTransfers() { const r = await readFile('transfers.json'); state.transfers = r?.data?.items || []; }
+// movimentos ligados à conta desde a data de acerto (inclusive) até hoje; assume os meses já carregados
+function movesFor(a) {
+  const td = todayStr(), ok = d => d >= a.openDate && d <= td;
+  let b = 0;
+  periodMonths({ from: a.openDate, to: td }).flatMap(m => state.months[m] || []).forEach(t => { if (t.account === a.id && ok(t.date)) b += (t.kind === 'receita' ? 1 : -1) * convert(+t.amount || 0, t.currency, a.currency); });
+  (state.transfers || []).forEach(x => { if (!ok(x.date)) return; if (x.from === a.id) b -= +x.amount || 0; if (x.to === a.id) b += +x.toAmount || 0; });
+  return b;
+}
+function accBal(a) { // null enquanto faltam meses (e pede-os)
+  const miss = periodMonths({ from: a.openDate, to: todayStr() }).filter(m => !state.months[m]);
+  if (miss.length) { prefetch(miss); return null; }
+  return round2((+a.opening || 0) + movesFor(a));
+}
+const pickAcc = (name, cur, accs, none) => `<input type="hidden" name="${name}" value="${esc(cur)}"><div class="picks" data-pick="${name}">${none ? `<button type="button" data-val="" class="${!cur ? 'on' : ''}">Nenhuma</button>` : ''}${accs.map(a => `<button type="button" data-val="${esc(a.id)}" class="${a.id === cur ? 'on' : ''}" style="--c:${colorOf(a.name)}">${esc(a.name)}</button>`).join('')}</div>`;
+
+function viewContas() {
+  const c = state.config, accs = c.accounts;
+  if (!accs.length) return `<section class="card">${empty('wallet', 'Ainda não tens contas', 'Adiciona cada conta (Nordea, Revolut, Caixa…) com o dinheiro que tens nela. Os movimentos ligados a uma conta atualizam o saldo.')}
+    <button class="btn primary block lg" data-act="addacc">${ic('plus')} Adicionar conta</button></section>`;
+  const bals = accs.map(accBal), ready = bals.every(b => b != null);
+  const total = ready ? accs.reduce((t, a, i) => t + convert(bals[i], a.currency, viewCur()), 0) : null;
+  const trs = [...(state.transfers || [])].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 8);
+  const nm = id => accById(id)?.name || '(conta apagada)';
+  return `<section class="hero"><div class="h-when">Total em contas</div><div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div></section>
+    <div class="lbtns"><button class="btn primary block lg" data-act="addtransfer">${ic('repeat')} Transferir entre contas</button><button class="btn block" data-act="addacc">${ic('plus')} Nova conta</button></div>
+    <div class="card list">${accs.map((a, i) => `<button type="button" class="tx" data-editacc="${esc(a.id)}">
+      <span class="tico" style="--c:${colorOf(a.name)}">${esc(initial(a.name))}</span>
+      <span class="tmain"><span class="t">${esc(a.name)}</span><span class="tmeta">${esc(a.currency)}</span></span>
+      <span class="amt ${bals[i] < 0 ? 'neg' : ''}">${bals[i] == null ? '…' : money(bals[i], a.currency)}${bals[i] != null && a.currency !== viewCur() ? `<small class="conv">≈ ${eur(convert(bals[i], a.currency, viewCur()))}</small>` : ''}</span></button>`).join('')}</div>
+    ${trs.length ? `<div class="day-h"><span>Transferências</span><span></span></div><div class="card list">${trs.map(x => { const fa = accById(x.from), ta = accById(x.to); return `<button type="button" class="tx" data-edittr="${esc(x.id)}">
+      <span class="tico" style="--c:var(--primary)">${ic('repeat')}</span>
+      <span class="tmain"><span class="t">${esc(nm(x.from))} → ${esc(nm(x.to))}</span><span class="tmeta">${longDate(x.date)}${x.note ? ' · ' + esc(x.note) : ''}</span></span>
+      <span class="amt">${money(x.amount, fa?.currency)}${fa && ta && fa.currency !== ta.currency ? `<small class="conv">→ ${money(x.toAmount, ta.currency)}</small>` : ''}</span></button>`; }).join('')}</div>` : ''}`;
+}
+function accForm(a) {
+  const c = state.config, isNew = !a;
+  let bal = '';
+  if (!isNew) { bal = accBal(a); if (bal == null) return toast('A carregar os movimentos… tenta outra vez num segundo'); }
+  a = a || { name: '', currency: c.currencies.includes('EUR') ? 'EUR' : c.currencies[0] };
+  modal(`<form data-form="acc">${sheetHead(isNew ? 'Nova conta' : 'Editar conta')}
+    <label for="a-n">Nome</label><input id="a-n" name="name" value="${esc(a.name)}" placeholder="Nordea, Revolut, Caixa…" required>
+    <label>Moeda</label>${pick('currency', [...new Set([...c.currencies, 'SEK', 'EUR', a.currency])], a.currency)}
+    <label>${isNew ? 'Dinheiro que tens agora nesta conta' : 'Saldo atual (corrige se não bater com o banco)'}</label>
+    <div class="amount-wrap"><span class="cursym">${sym(a.currency)}</span><input class="amount" name="balance" inputmode="decimal" placeholder="0,00" value="${bal}" required aria-label="Saldo"></div>
+    <p class="hint">Os movimentos ligados a esta conta (e as transferências) passam a atualizar o saldo a partir de hoje.</p>
+    <input type="hidden" name="id" value="${a.id || ''}"><input type="hidden" name="was" value="${bal}"><input type="hidden" name="wascur" value="${esc(a.currency)}">
+    <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="delacc" aria-label="Apagar conta">${ic('trash')}</button>`}
+      <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
+}
+async function saveAcc(f) {
+  const name = f.name.value.trim(), cur = f.currency.value, id = f.id.value || uid();
+  if (!name) return toast('Dá um nome à conta', true);
+  if (f.balance.value.trim() === '') return toast('Indica o saldo', true);
+  if (state.config.accounts.some(x => x.id !== id && x.name.toLowerCase() === name.toLowerCase())) return toast('Já existe uma conta com esse nome', true);
+  const typed = parseAmount(f.balance.value), isNew = !f.id.value;
+  const unchanged = !isNew && cur === f.wascur.value && Math.abs(typed - parseAmount(f.was.value)) < 0.005;
+  $('#dlg')?.close();
+  await run(async () => {
+    const patch = { id, name, currency: cur }, td = todayStr();
+    if (!unchanged) { // o valor escrito é a realidade de agora; os movimentos de hoje já lá estão incluídos
+      await loadMonth(td.slice(0, 7));
+      patch.openDate = td; patch.opening = round2(typed - movesFor({ id, currency: cur, openDate: td }));
+    }
+    await mutateConfig(c => {
+      c.accounts ||= []; const i = c.accounts.findIndex(x => x.id === id);
+      i >= 0 ? c.accounts[i] = { ...c.accounts[i], ...patch } : c.accounts.push(patch);
+      if (!c.currencies.includes(cur)) c.currencies.push(cur);
+    }, `conta ${name}`);
+  }, 'Guardado ✓');
+}
+function transferForm(t) {
+  const accs = state.config.accounts;
+  if (accs.length < 2) return toast('Precisas de pelo menos 2 contas — adiciona-as no separador Contas', true);
+  const isNew = !t;
+  t = t || { from: accs[0].id, to: accs[1].id, amount: '', toAmount: '', date: todayStr(), note: '' };
+  const fa = accById(t.from) || accs[0], ta = accById(t.to) || accs[1], diff = fa.currency !== ta.currency;
+  modal(`<form data-form="transfer"${isNew ? '' : ' data-manual="1"'}>${sheetHead(isNew ? 'Nova transferência' : 'Editar transferência')}
+    ${segKind('transferencia', true)}
+    <label>Da conta</label>${pickAcc('from', t.from, accs)}
+    <label>Para a conta</label>${pickAcc('to', t.to, accs)}
+    <div class="amount-wrap"><span class="cursym" data-sf>${sym(fa.currency)}</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${t.amount}" required ${isNew ? 'autofocus' : ''} aria-label="Valor"></div>
+    <div data-toamt ${diff ? '' : 'hidden'}><label>Valor que chega, em <span data-tc>${esc(ta.currency)}</span></label><input name="toAmount" inputmode="decimal" value="${diff ? t.toAmount : ''}" placeholder="Calculado ao câmbio atual (podes corrigir)"></div>
+    <label for="x-d">Data</label><input id="x-d" type="date" name="date" value="${t.date}" required>
+    <label for="x-n">Nota</label><input id="x-n" name="note" value="${esc(t.note || '')}" placeholder="Opcional">
+    <input type="hidden" name="id" value="${t.id || ''}">
+    <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="deltr" aria-label="Apagar">${ic('trash')}</button>`}
+      <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
+}
+function syncTransfer(f) {
+  const fa = accById(f.from.value), ta = accById(f.to.value); if (!fa || !ta) return;
+  const diff = fa.currency !== ta.currency, box = f.querySelector('[data-toamt]');
+  f.querySelector('[data-sf]').textContent = sym(fa.currency); f.querySelector('[data-tc]').textContent = ta.currency; box.hidden = !diff;
+  if (diff && f.dataset.manual !== '1') { const v = parseAmount(f.amount.value); f.toAmount.value = v ? round2(convert(v, fa.currency, ta.currency)) : ''; }
+}
+document.addEventListener('input', e => {
+  const f = e.target.closest?.('form[data-form="transfer"]'); if (!f) return;
+  if (e.target.name === 'toAmount') f.dataset.manual = e.target.value.trim() ? '1' : '';
+  if (e.target.name === 'amount') syncTransfer(f);
+});
+async function saveTransfer(f) {
+  const from = f.from.value, to = f.to.value, fa = accById(from), ta = accById(to), amount = Math.abs(parseAmount(f.amount.value));
+  if (from === to) return toast('Escolhe duas contas diferentes', true);
+  if (!amount) return toast('Valor inválido', true);
+  const toAmount = fa.currency === ta.currency ? amount : (Math.abs(parseAmount(f.toAmount.value)) || round2(convert(amount, fa.currency, ta.currency)));
+  const tr = { id: f.id.value || uid(), date: f.date.value, from, to, amount, toAmount, note: f.note.value.trim(), who: S.who };
+  $('#dlg')?.close();
+  await run(async () => {
+    const d = await mutate('transfers.json', { items: [] }, d => { d.items ||= []; const i = d.items.findIndex(x => x.id === tr.id); i >= 0 ? d.items[i] = tr : d.items.push(tr); d.items.sort((a, b) => (a.date + a.id).localeCompare(b.date + b.id)); }, `transferência ${fa.name} → ${ta.name} ${amount}`);
+    state.transfers = d.items;
+  }, 'Transferido ✓');
+}
 
 // ---------- Casa: empréstimo ----------
 const money0 = (n, cur) => new Intl.NumberFormat('pt-PT', { style: 'currency', currency: cur || 'SEK', maximumFractionDigits: 0 }).format(n || 0);
@@ -689,15 +811,15 @@ const defaultCur = () => { const l = localStorage.getItem(LSL); return state.con
 const curField = cur => (state.config.currencies.length > 1 || cur !== state.config.currencies[0])
   ? `<label>Moeda</label>${pick('currency', [...new Set([...state.config.currencies, cur])], cur)}`
   : `<input type="hidden" name="currency" value="${esc(cur)}">`;
-const segKind = kind => `<div class="seg" data-seg><button type="button" data-v="despesa" class="${kind !== 'receita' ? 'on neg-on' : ''}">${ic('arrowUp')} Despesa</button><button type="button" data-v="receita" class="${kind === 'receita' ? 'on' : ''}">${ic('arrowDown')} Receita</button></div>`;
+const segKind = (kind, three) => `<div class="seg ${three ? 'three' : ''}" data-seg><button type="button" data-v="despesa" class="${kind === 'despesa' ? 'on neg-on' : ''}">${ic('arrowUp')} Despesa</button><button type="button" data-v="receita" class="${kind === 'receita' ? 'on' : ''}">${ic('arrowDown')} Receita</button>${three ? `<button type="button" data-v="transferencia" class="${kind === 'transferencia' ? 'on tr-on' : ''}">${ic('repeat')} Transferir</button>` : ''}</div>`;
 const sheetHead = t => `<div class="grab"></div><div class="sheet-h"><h3>${t}</h3><button type="button" class="icon-btn flat" data-act="close" aria-label="Fechar">${ic('x')}</button></div>`;
 
-function txForm(t) {
+function txForm(t, kind) {
   const c = state.config, isNew = !t;
-  t = t || { kind: 'despesa', date: state.tab === 'cal' && state.day?.startsWith(state.month) ? state.day : state.month === ymOf(new Date()) ? todayStr() : state.month + '-01', section: c.sections[0], type: c.types[1] || c.types[0], who: S.who, amount: '', currency: defaultCur() };
+  t = t || { kind: kind || 'despesa', date: state.tab === 'cal' && state.day?.startsWith(state.month) ? state.day : state.month === ymOf(new Date()) ? todayStr() : state.month + '-01', section: c.sections[0], type: c.types[1] || c.types[0], who: S.who, amount: '', currency: defaultCur() };
   return modal(`<form data-form="tx">${sheetHead(isNew ? 'Novo movimento' : 'Editar movimento')}
     <input type="hidden" name="kind" value="${t.kind}">
-    ${segKind(t.kind)}
+    ${segKind(t.kind, isNew && state.config.accounts.length >= 2)}
     <div class="amount-wrap"><span class="cursym">${sym(t.currency || 'EUR')}</span><input class="amount" name="amount" inputmode="decimal" placeholder="0,00" value="${t.amount}" required ${isNew ? 'autofocus' : ''} aria-label="Valor"></div>
     ${curField(t.currency || 'EUR')}
     <label for="t-desc">Descrição</label><input id="t-desc" name="description" value="${esc(t.description || '')}" placeholder="Continente, renda, gasolina…">
@@ -705,6 +827,7 @@ function txForm(t) {
     <label>Secção</label>${pick('section', [...new Set([...c.sections, t.section])], t.section)}
     <label>Tipo</label>${pick('type', [...new Set([...c.types, t.type])], t.type)}
     <label>Quem</label>${pick('who', [...new Set([...c.people, t.who])], t.who)}
+    ${c.accounts.length ? `<label>Conta</label>${pickAcc('account', isNew ? lastAcc() : (t.account || ''), c.accounts, true)}` : ''}
     <label for="t-notes">Notas</label><textarea id="t-notes" name="notes" rows="2" placeholder="Opcional">${esc(t.notes || '')}</textarea>
     ${t.auto ? `<input type="hidden" name="auto" value="1"><input type="hidden" name="merchant" value="${esc(t.merchant || '')}">
     ${t.merchant ? `<label class="chk"><input type="checkbox" name="remember" checked> Lembrar a secção para «${esc(t.merchant)}»</label>` : ''}` : ''}
@@ -735,6 +858,7 @@ async function saveTx(f) {
   const old = f.oldmonth.value, date = f.date.value, m = date.slice(0, 7), id = f.id.value || uid();
   const tx = { id, kind: f.kind.value, currency: f.currency.value, amount: Math.abs(parseAmount(f.amount.value)), description: f.description.value.trim(), date,
     section: f.section.value, type: f.type.value, who: f.who.value, notes: f.notes.value.trim(), updated: new Date().toISOString() };
+  if (f.account) { tx.account = f.account.value; if (tx.account) localStorage.setItem(LSA, tx.account); }
   if (!tx.amount) return toast('Valor inválido', true);
   if (f.auto) { tx.auto = true; tx.merchant = f.merchant.value; }
   const rememberKey = f.remember?.checked && tx.merchant ? tx.merchant.toLowerCase() : '';
@@ -778,7 +902,7 @@ async function genRec() {
 }
 async function exportAll() {
   await run(async () => {
-    const months = await listMonths(), out = { config: state.config, transactions: [] };
+    const months = await listMonths(), out = { config: state.config, transfers: state.transfers || [], transactions: [] };
     for (const m of months) { const r = await readFile(`data/${m}.json`); out.transactions.push(...(r?.data.transactions || [])); }
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' }));
@@ -796,7 +920,9 @@ async function importFile(file) {
     if (j.config && !Array.isArray(j)) await mutateConfig(c => {
       ['sections', 'types', 'people'].forEach(k => c[k] = [...new Set([...(c[k] || []), ...(j.config[k] || [])])]);
       (j.config.recurring || []).forEach(r => { if (!c.recurring.some(x => x.id === r.id)) c.recurring.push(r); });
+      (j.config.accounts || []).forEach(a => { c.accounts ||= []; if (!c.accounts.some(x => x.id === a.id)) c.accounts.push(a); });
     }, 'importa config');
+    if (Array.isArray(j.transfers) && j.transfers.length) { const d = await mutate('transfers.json', { items: [] }, d => { d.items ||= []; j.transfers.forEach(x => { if (!d.items.some(y => y.id === x.id)) d.items.push(x); }); }, 'importa transferências'); state.transfers = d.items; }
     state.months = {}; await loadMonth(state.month);
   }, 'Importado ✓');
 }
@@ -818,7 +944,7 @@ function prevRange(r) {
   return { from, to };
 }
 const prefetched = new Set();
-function prefetch(ms) { ms.filter(m => !state.months[m] && !prefetched.has(m)).forEach(m => { prefetched.add(m); loadMonth(m).then(() => render()).catch(() => prefetched.delete(m)); }); }
+function prefetch(ms) { ms.filter(m => !state.months[m] && !prefetched.has(m)).forEach(m => { prefetched.add(m); loadMonth(m).then(() => render()).catch(() => {}).finally(() => prefetched.delete(m)); }); }
 function deltaChip(r, exp) {
   const pr = prevRange(r), ms = periodMonths(pr);
   if (ms.some(m => !state.months[m])) { prefetch(ms); return ''; }
@@ -901,16 +1027,20 @@ document.addEventListener('touchend', ptrEnd);
 document.addEventListener('touchcancel', ptrEnd);
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
-    const form = t.closest('form'); form.kind.value = t.dataset.v;
+    const form = t.closest('form');
+    if (t.dataset.v === 'transferencia') { if (form.dataset.form === 'transfer') return; $('#dlg')?.close(); return transferForm(); }
+    if (form.dataset.form === 'transfer') { $('#dlg')?.close(); return txForm(null, t.dataset.v); }
+    form.kind.value = t.dataset.v;
     t.parentNode.querySelectorAll('button').forEach(b => b.className = '');
     t.className = 'on' + (t.dataset.v === 'despesa' ? ' neg-on' : ''); return;
   }
   if (t.matches('[data-pick] button')) {
     const form = t.closest('form'); form[t.parentNode.dataset.pick].value = t.dataset.val;
+    if (form.dataset.form === 'transfer') syncTransfer(form);
     if (t.parentNode.dataset.pick === 'currency') { const sy = form.querySelector('.cursym'); if (sy) sy.textContent = sym(t.dataset.val); }
     t.parentNode.querySelectorAll('button').forEach(b => b.classList.toggle('on', b === t)); return;
   }
@@ -926,6 +1056,8 @@ document.addEventListener('click', e => {
     if (p.mode === 'month') state.month = (td >= prev.from && td <= prev.to ? td : prev.from).slice(0, 7);
     state.enter = true; return render();
   }
+  if (t.dataset.editacc) return accForm(accById(t.dataset.editacc));
+  if (t.dataset.edittr) return transferForm((state.transfers || []).find(x => x.id === t.dataset.edittr));
   if (t.dataset.editentry) { const x = state.config.loan?.entries.find(x => x.id === t.dataset.editentry); return x && entryForm(x); }
   if (t.dataset.edit) { const x = anyTx().find(x => x.id === t.dataset.edit); return x && txForm(x); }
   if (t.dataset.editrec) return recForm(state.config.recurring.find(x => x.id === t.dataset.editrec));
@@ -948,6 +1080,12 @@ document.addEventListener('click', e => {
     case 'showall': localStorage.removeItem(LSH); return render();
     case 'add': return txForm();
     case 'addrec': return recForm();
+    case 'addacc': return accForm();
+    case 'addtransfer': return transferForm();
+    case 'delacc': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta conta? Os movimentos e transferências ligados ficam, mas deixam de contar para o saldo.')) return; $('#dlg')?.close();
+      return run(() => mutateConfig(c => { c.accounts = c.accounts.filter(x => x.id !== id); }, 'apaga conta')); }
+    case 'deltr': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta transferência?')) return; $('#dlg')?.close();
+      return run(async () => { const d = await mutate('transfers.json', { items: [] }, d => { d.items = (d.items || []).filter(x => x.id !== id); }, 'apaga transferência'); state.transfers = d.items; }); }
     case 'setloan': return loanForm(state.config.loan);
     case 'addentry': return entryForm();
     case 'delentry': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta atualização de saldo?')) return; $('#dlg')?.close();
@@ -966,7 +1104,7 @@ document.addEventListener('click', e => {
 });
 document.addEventListener('submit', e => {
   const f = e.target; if (!f.dataset.form) return; e.preventDefault();
-  ({ login: doLogin, tx: saveTx, rec: saveRec, loan: saveLoan, entry: saveEntry })[f.dataset.form](f);
+  ({ login: doLogin, tx: saveTx, rec: saveRec, loan: saveLoan, entry: saveEntry, acc: saveAcc, transfer: saveTransfer })[f.dataset.form](f);
 });
 document.addEventListener('input', e => {
   const k = e.target.dataset.filter; if (!k) return;
@@ -1010,7 +1148,7 @@ function reveal() {
 }
 
 function render() {
-  if (document.activeElement?.closest?.('dialog')) return; // não mexe enquanto há modal aberto
+  if (document.activeElement?.closest?.('dialog')?.open) return; // não mexe enquanto há modal aberto
   const enter = state.enter;
   $('#app').innerHTML = S ? shell() : setupView();
   // a entrada só conta quando já há conteúdo (não no esqueleto de carregamento)

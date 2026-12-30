@@ -409,7 +409,14 @@ body::before{content:none}
 .tabs .add{width:62px;height:62px;margin-top:-34px;border:0;box-shadow:0 8px 22px color-mix(in srgb,var(--primary) 45%,transparent),0 0 0 6px var(--navbg)}
 .tabs .add .ic{width:28px;height:28px}
 .pill>button{font-size:.66rem}
-.h-modes.two{grid-template-columns:1fr 1fr;margin-bottom:10px}
-.h-modes.two button{display:flex;align-items:center;justify-content:center;gap:8px}
-.h-modes.two .ic{width:18px;height:18px}
+.h-modes.three{grid-template-columns:repeat(3,1fr);margin-bottom:10px}
+.h-modes.three button{display:flex;align-items:center;justify-content:center;gap:6px;padding:0 4px}
+.h-modes.three .ic{width:17px;height:17px}
 .silk canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+
+.seg.three{grid-template-columns:repeat(3,1fr)}
+.seg.three button{padding:0 4px;gap:5px;font-size:.92rem}.seg.three .ic{width:18px;height:18px}
+.seg button.on.tr-on{background:var(--primary)}
+[hidden]{display:none!important}
+.lbtns .btn:not(.primary){background:var(--surface);border:1px solid var(--edge);box-shadow:var(--glow)}
+.day-h>span:first-child{background:var(--surface);border:1px solid var(--edge);padding:3px 12px;border-radius:99px;color:var(--text);font-weight:700}
