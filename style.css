@@ -505,3 +505,9 @@ main>.ttl,#app>.ttl{color:#fff;max-width:604px;margin:0 auto 10px}
 .hrow{display:flex;align-items:center;gap:12px;padding:10px 0}.hrow i{width:10px;height:10px;border-radius:50%;background:var(--c);flex:none}
 .hrow span{flex:1;display:flex;flex-direction:column}.hrow small{color:var(--muted)}
 .hend{display:flex;flex-direction:column;align-items:center;text-align:center;gap:4px}.hend b{font-size:2.2rem}.hend small{color:var(--muted)}
+
+/* ===== Entrada ===== */
+/* fundo da página escuro: é a cor que o iPhone usa na barra do topo */
+html{background-color:#03050a}
+.applogo{display:block;width:88px;height:88px;margin:0 auto 18px;border-radius:22px;box-shadow:0 12px 30px rgba(0,0,0,.45)}
+.login-card details{margin-top:14px}.login-card summary{font-size:.8rem;font-weight:600;color:var(--muted);cursor:pointer;padding:6px 0}.login-card details input{margin-top:6px}
