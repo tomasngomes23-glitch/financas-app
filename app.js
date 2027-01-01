@@ -806,30 +806,32 @@ function viewCasa() {
     const xy = p => [(pd(p.date).getTime() - t0) / span * 100, 8 + (1 - (p.balance - lo) / rg) * 84];
     const path = line.map((p, i) => { const [x, y] = xy(p); return (i ? 'L' : 'M') + x.toFixed(2) + ',' + y.toFixed(2); }).join(' ');
     const dotsHtml = line.length <= 30 ? pts.map(p => { const [x, y] = xy(p); return `<i class="pt" style="left:${x}%;top:${y}%"></i>`; }).join('') : '';
-    chart = `<section class="card"><div class="card-h"><h2>Evolução do capital em dívida</h2></div><div class="lchart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do capital em dívida"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--primary)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--primary)" stop-opacity="0"/></linearGradient></defs>
+    chart = `<section class="card"><div class="card-h"><h2>A dívida a descer</h2></div><div class="lchart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do capital em dívida"><defs><linearGradient id="lg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--primary)" stop-opacity=".22"/><stop offset="1" style="stop-color:var(--primary)" stop-opacity="0"/></linearGradient></defs>
       <path d="${path} L100,100 L0,100Z" fill="url(#lg)"/><path d="${path}" class="ln" vector-effect="non-scaling-stroke"/></svg>${dotsHtml}</div>
       <div class="axis"><span>${longDate(line[0].date)}</span><span>Hoje</span></div></section>`;
   }
   const rows = pts.slice(1).map((p, i) => ({ ...p, prev: pts[i].balance })).reverse();
-  const tile = (dot, label, big, sub) => `<div class="lstat"><small><i class="d" style="--c:${dot}"></i>${label}</small><b>${big}</b>${sub ? `<em>${sub}</em>` : ''}</div>`;
-  return `<section class="lhero"><div class="k">${esc(l.name)} · em dívida</div><div class="lbig">${money0(bal, cur).replace(/\s?[A-Z]{3}$|\s?[^\d\s.,]+$/, m => `<small>${m.trim()}</small>`).replace('<small>', ' <small>')}</div>${other}</section>
+  // o que sai por mês, partido em juros e abate à dívida
+  const abate = pmt && interest != null ? Math.max(pmt - interest, 0) : avg;
+  const month = interest != null && abate != null ? interest + abate : null;
+  const row = (dot, label, hint, value) => `<div class="hrow"><i style="--c:${dot}"></i><span><b>${label}</b><small>${hint}</small></span><strong>${value}</strong></div>`;
+  return `<section class="lhero"><div class="k">${esc(l.name)} · falta pagar</div><div class="lbig">${money0(bal, cur).replace(/\s?[A-Z]{3}$|\s?[^\d\s.,]+$/, m => `<small>${m.trim()}</small>`).replace('<small>', ' <small>')}</div>${other}</section>
     <section class="card lprogress">
-      <div class="lp-top"><span><b>${pct.toFixed(1).replace('.', ',')}%</b> amortizado</span><span class="muted small">desde ${longDate(l.start)}</span></div>
-      <div class="lprog" role="img" aria-label="${Math.round(pct)}% amortizado"><i style="width:${Math.max(pct, 1.2)}%"></i></div>
-      <div class="lp-row"><div><small>Já amortizado</small><b class="pos">${money0(paid, cur)}</b></div><div class="r"><small>Falta pagar</small><b>${money0(bal, cur)}</b></div></div>
+      <div class="lp-top"><span>Já pagaste <b>${money0(paid, cur)}</b></span></div>
+      <div class="lprog" role="img" aria-label="${Math.round(pct)}% pago"><i style="width:${Math.max(pct, 1.2)}%"></i></div>
+      <p class="hint">${pct.toFixed(1).replace('.', ',')}% de ${money0(P, cur)}${paidYear > 0 && l.start.slice(0, 4) < td.slice(0, 4) ? ` · ${money0(paidYear, cur)} este ano` : ''}</p>
     </section>
-    <div class="lgrid">
-      ${interest != null ? tile('var(--out)', 'Juros por mês', `≈ ${money0(interest, cur)}`, `taxa de ${String(rate).replace('.', ',')}%`) : ''}
-      ${pmt ? tile('var(--primary)', 'Prestação', money0(pmt, cur), 'por mês') : (avg ? tile('var(--in)', 'Amortizas por mês', `≈ ${money0(avg, cur)}`, 'média desde o início') : '')}
-      ${l.start.slice(0, 4) < td.slice(0, 4) ? tile('var(--in)', `Amortizado em ${td.slice(0, 4)}`, money0(paidYear, cur)) : ''}
-      ${end != null ? `<div class="lstat wide"><small><i class="d" style="--c:var(--warn)"></i>Liquidação estimada</small><b>${n === 0 ? 'Liquidado 🎉' : end}</b>${n ? `<em>faltam ≈ ${left} ${basis}</em>` : ''}${n && !pmt ? '<em class="tip">Indica a prestação mensal em «Editar empréstimo» para uma estimativa mais exata.</em>' : ''}</div>` : ''}
-    </div>
+    ${month != null ? `<section class="card"><div class="card-h"><h2>Por mês</h2><b class="htotal">≈ ${money0(month, cur)}</b></div>
+      <div class="hsplit" aria-hidden="true"><i style="flex:${interest};background:var(--out)"></i><i style="flex:${abate};background:var(--in)"></i></div>
+      ${row('var(--out)', 'Juros', `para o banco · taxa de ${String(rate).replace('.', ',')}%`, money0(interest, cur))}
+      ${row('var(--in)', 'Abate à dívida', pmt ? 'o que baixa o que deves' : 'média desde o início', money0(abate, cur))}</section>` : ''}
+    ${end != null ? `<section class="card hend">${n === 0 ? '<b>Casa paga 🎉</b>' : `<small>A este ritmo acabas de pagar em</small><b>${end}</b><small>daqui a ${left}</small>`}</section>` : ''}
     ${chart}
-    <div class="lbtns"><button class="btn primary block lg" data-act="addentry">${ic('plus')} Atualizar amortização</button><button class="btn block" data-act="setloan">${ic('sliders')} Editar empréstimo</button></div>
+    <div class="lbtns"><button class="btn primary block lg" data-act="addentry">${ic('plus')} Atualizar o que já paguei</button><button class="btn block" data-act="setloan">${ic('sliders')} Editar empréstimo</button></div>
     ${rows.length ? `<div class="day-h"><span>Histórico</span><span></span></div><div class="card list">${rows.map(p => { const d = p.prev - p.balance, am = P - p.balance; return `<button type="button" class="tx" data-editentry="${esc(p.id)}">
       <span class="tico" style="--c:var(--primary)">${ic('home')}</span>
       <span class="tmain"><span class="t">${money0(am, cur)} amortizado</span><span class="tmeta">${longDate(p.date)} · em dívida ${money0(p.balance, cur)}${numOrNull(p.rate) != null ? ' · ' + String(p.rate).replace('.', ',') + '%' : ''}</span></span>
-      <span class="amt">${d ? `<small class="conv ${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '+ ' : '− '}${money0(Math.abs(d), cur)}</small>` : ''}</span></button>`; }).join('')}</div>` : `<p class="fine">Ainda sem atualizações. Carrega em «Atualizar amortização» e indica quanto já amortizaste; o que falta pagar calcula-se sozinho.</p>`}`;
+      <span class="amt">${d ? `<small class="conv ${d > 0 ? 'pos' : 'neg'}">${d > 0 ? '+ ' : '− '}${money0(Math.abs(d), cur)}</small>` : ''}</span></button>`; }).join('')}</div>` : `<p class="fine">Ainda sem atualizações. Carrega em «Atualizar o que já paguei» e indica quanto já amortizaste; o que falta pagar calcula-se sozinho.</p>`}`;
 }
 function loanForm(l) {
   const c = state.config, isNew = !l;
