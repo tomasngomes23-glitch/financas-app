@@ -199,12 +199,19 @@ const refresh = () => run(async () => { loadT212(); await loadConfig(); await lo
 
 // ---------- login ----------
 async function doLogin(form) {
-  const repo = form.repo.value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
+  let repo = form.repo.value.trim().replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, '').replace(/\/$/, '');
   const token = form.token.value.replace(/[^\x21-\x7e]/g, ''), who = form.who.value.trim();
-  if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !token || !who) return toast('Preenche tudo (repo no formato dono/nome)', true);
-  S = { repo, token, who, branch: 'main' };
+  if (!token || !who) return toast('Escreve o teu nome e cola o token', true);
+  if (repo && !/^[\w.-]+\/[\w.-]+$/.test(repo)) return toast('O repo tem de ser no formato dono/nome', true);
   await run(async () => {
     try {
+      // sem repo escrito: é o «financas-dados» do dono do token
+      if (!repo) {
+        const u = await fetch('https://api.github.com/user', { headers: { Authorization: 'Bearer ' + token } });
+        if (!u.ok) throw new Error(u.status === 401 ? 'Token inválido ou expirado' : 'Erro GitHub ' + u.status);
+        repo = (await u.json()).login + '/financas-dados';
+      }
+      S = { repo, token, who, branch: 'main' };
       let r;
       try { r = await api(''); }
       catch (e) { throw new Error('Falha de rede: ' + e.message + ' — verifica net, VPN/empresa ou bloqueador de anúncios.'); }
@@ -288,19 +295,20 @@ const bigMoney = n => eur(n).replace(/([,.]\d{2}\D*)$/, '<small>$1</small>');
 // ---------- views ----------
 function setupView() {
   return `<div class="login">
-    <div class="login-hero"><div class="logo">€</div><h1>Finanças</h1><p>As contas a dois, num só sítio.</p></div>
+    <div class="login-hero"><img class="applogo" src="apple-touch-icon.png" alt=""><h1>Finanças</h1><p>O teu dinheiro, num só sítio.</p></div>
     <div class="card login-card">
       <form data-form="login" autocomplete="off">
-        <label for="f-repo">Repo de dados</label>
-        <input id="f-repo" name="repo" value="tomasngomes23-glitch/financas-dados" placeholder="utilizador/financas-dados" autocapitalize="off" spellcheck="false">
-        <label for="f-token">Token do GitHub</label>
-        <input id="f-token" name="token" type="password" placeholder="github_pat_…" autocomplete="off">
-        <p class="hint">Precisa de <b>Contents · Read and write</b>. <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token ↗</a></p>
         <label for="f-who">O teu nome</label>
-        <input id="f-who" name="who" placeholder="Ex.: Tomás">
+        <input id="f-who" name="who" placeholder="Como te chamas?" autocapitalize="words">
+        <label for="f-token">Token do GitHub</label>
+        <input id="f-token" name="token" type="password" placeholder="Cola aqui o token" autocomplete="off">
+        <p class="hint">Ainda não tens? <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">Criar token ↗</a> com <b>Contents · Read and write</b>.</p>
+        <details><summary>Usar outro repositório de dados</summary>
+          <input name="repo" aria-label="Repo de dados" placeholder="utilizador/financas-dados" autocapitalize="off" spellcheck="false">
+        </details>
         <button class="btn primary block lg" style="margin-top:20px" ${state.busy ? 'disabled' : ''}>${state.busy ? '<span class="spin"></span> A entrar…' : 'Entrar'}</button>
       </form>
-      <p class="fine">O token fica guardado apenas neste dispositivo.</p>
+      <p class="fine">O token fica guardado apenas neste telemóvel.</p>
     </div></div>`;
 }
 
