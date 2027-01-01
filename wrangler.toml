@@ -3,3 +3,11 @@ name = "financas-t212"
 main = "worker/t212.js"
 compatibility_date = "2026-12-01"
 workers_dev = true
+
+# guarda os valores de hora a hora, para o gráfico e as últimas 24h
+[triggers]
+crons = ["7 * * * *"]
+
+# criado automaticamente na primeira publicação
+[[kv_namespaces]]
+binding = "HIST"

@@ -563,7 +563,7 @@ async function loadT212() {
     const n = v => +v || 0;
     state.t212 = { at: j.at, currency: s.currency || 'EUR', cash: n(c.availableToTrade) + n(c.inPies) + n(c.reservedForOrders),
       invested: n(i.currentValue), cost: n(i.totalCost), pl: n(i.unrealizedProfitLoss),
-      positions: (j.positions || []).map(p => ({ name: p.instrument?.name || p.instrument?.ticker || p.ticker || '?', qty: n(p.quantity),
+      history: j.history || [], positions: (j.positions || []).map(p => ({ ticker: p.instrument?.ticker || p.ticker, cost: n(p.walletImpact?.totalCost), name: p.instrument?.name || p.instrument?.ticker || p.ticker || '?', qty: n(p.quantity),
         value: n(p.walletImpact?.currentValue), pl: n(p.walletImpact?.unrealizedProfitLoss), currency: p.walletImpact?.currency || s.currency || 'EUR' })).sort((a, b) => b.value - a.value) };
     state.t212.total = state.t212.cash + state.t212.invested;
   } catch (e) { console.error(e); state.t212 = { ...(state.t212 || {}), error: e.message || 'Sem ligação' }; }
@@ -572,22 +572,60 @@ async function loadT212() {
 const t212Pl = (pl, cur) => `<small class="conv ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : '−'}${money(Math.abs(pl), cur)}</small>`;
 const hasT212 = () => !!S && S.repo.toLowerCase() === T212_REPO;
 const accTabs = () => hasT212() ? `<div class="h-modes three two" role="tablist">${[['cash', 'wallet', 'À ordem'], ['inv', 'chart', 'Investimentos']].map(([k, i, l]) => `<button type="button" class="${(state.accTab || 'cash') === k ? 'on' : ''}" data-acctab="${k}" aria-pressed="${(state.accTab || 'cash') === k}">${ic(i)} ${l}</button>`).join('')}</div>` : '';
+// ponto de comparação das 24h: o último com pelo menos 24h; enquanto não houver, o mais antigo (com 1h ou mais)
+function dayRef(hist, now) {
+  const ref = [...hist].reverse().find(h => now - Date.parse(h.t) >= 24 * 36e5);
+  if (ref) return { ref, label: 'Últimas 24h' };
+  const first = hist[0];
+  if (first && now - Date.parse(first.t) >= 36e5) return { ref: first, label: 'Desde as ' + new Date(first.t).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) };
+  return null;
+}
+// variação do preço × quantidade atual, para compras e depósitos não contarem como ganho
+function dayChange(p, ref) {
+  const was = ref?.p?.[p.ticker];
+  return was && was[1] > 0 && p.qty > 0 ? (p.value / p.qty - was[0] / was[1]) * p.qty : null;
+}
+const INV_RANGES = [['d', '24h', 1], ['w', '1S', 7], ['m', '1M', 31], ['all', 'Tudo', 36500]];
+function invChart(t, v) {
+  const key = state.invRange || 'm', days = INV_RANGES.find(r => r[0] === key)[2], now = Date.parse(t.at);
+  const pts = [...t.history.map(h => ({ t: Date.parse(h.t), v: h.v, c: h.c })).filter(h => h.t < now), { t: now, v: t.invested, c: t.cost }].filter(h => now - h.t <= days * 864e5);
+  const tabs = `<div class="h-modes">${INV_RANGES.map(([k, l]) => `<button type="button" class="${k === key ? 'on' : ''}" data-invr="${k}" aria-pressed="${k === key}">${l}</button>`).join('')}</div>`;
+  let body = '<p class="hint">O gráfico começa a desenhar-se a partir de agora, com um ponto por hora.</p>';
+  if (pts.length > 1) {
+    const all = pts.flatMap(h => [h.v, h.c]), lo = Math.min(...all), span = (Math.max(...all) - lo) || 1, from = pts[0].t, dur = (now - from) || 1;
+    const line = k => pts.map((h, i) => `${i ? 'L' : 'M'}${((h.t - from) / dur * 100).toFixed(2)},${(94 - (h[k] - lo) / span * 88).toFixed(2)}`).join(' ');
+    const when = ms => new Date(ms).toLocaleString('pt-PT', days <= 1 ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' });
+    body = `<div class="chart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do valor investido">
+        <path d="${line('c')}" class="cost" vector-effect="non-scaling-stroke"/><path d="${line('v')}" class="ln" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="axis"><span>${when(from)}</span><span>${when(now)}</span></div>
+      <div class="cal-legend"><span><i style="--c:var(--primary)"></i>Valor ${eur(v(t.invested))}</span><span><i style="--c:var(--muted)"></i>Investido ${eur(v(t.cost))}</span></div>`;
+  }
+  return `<section class="card evo"><div class="card-h"><h2>Evolução</h2></div>${tabs}${body}</section>`;
+}
 function viewInvest() {
   const t = state.t212;
   if (!t) loadT212();
   if (!t || t.total == null) return t?.error ? empty('chart', 'Sem ligação ao Trading 212', esc(t.error) + ' — carrega em atualizar.') : skeleton();
   const v = n => convert(n, t.currency, viewCur());
   const sign = (n, cur) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n), cur)}`;
-  const pct = (pl, value) => { const cost = value - pl; return cost > 0 ? ` (${pl >= 0 ? '+' : '−'}${Math.abs(pl / cost * 100).toLocaleString('pt-PT', { maximumFractionDigits: 1 })}%)` : ''; };
-  const stat = (label, value, cls = '') => `<div class="lstat"><small>${label}</small><b class="${cls}">${value}</b></div>`;
+  const cls = n => n >= 0 ? 'pos' : 'neg';
+  const pct = (gain, base) => base > 0 ? ` (${gain >= 0 ? '+' : '−'}${Math.abs(gain / base * 100).toLocaleString('pt-PT', { maximumFractionDigits: 2 })}%)` : '';
+  const stat = (label, value, c = '', wide = '') => `<div class="lstat ${wide}"><small>${label}</small><b class="${c}">${value}</b></div>`;
+  const now = Date.parse(t.at), day = dayRef(t.history, now);
+  const changes = t.positions.map(p => day ? dayChange(p, day.ref) : null);
+  const known = changes.filter(x => x != null), dayTotal = known.reduce((a, x) => a + x, 0);
   const time = new Date(t.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-  const sum_ = t.positions.reduce((a, p) => a + Math.max(p.value, 0), 0);
   return `<section class="hero">${heroLabel('Trading 212')}<div class="hero-v" data-v="${v(t.total)}">${bigMoney(v(t.total))}</div>
-      <div class="h-sub">${sign(v(t.pl), viewCur())}${pct(t.pl, t.invested)} · ${t.error ? 'sem ligação, dados das' : 'atualizado às'} ${time}</div></section>
-    <div class="lgrid">${stat('Investido (valor atual)', eur(v(t.invested)))}${stat('Custo', eur(v(t.cost)))}${stat('Ganho / perda', sign(v(t.pl), viewCur()), t.pl >= 0 ? 'pos' : 'neg')}${stat('Dinheiro livre', eur(v(t.cash)))}</div>
-    ${t.positions.length ? `<div class="card list accs">${t.positions.map(p => `<div class="tx">${bankLogo(p.name)}
-      <span class="tmain"><span class="t">${esc(p.name)}</span><span class="tmeta">${p.qty.toLocaleString('pt-PT', { maximumFractionDigits: 4 })} un.${sum_ > 0 ? ' · ' + Math.round(p.value / sum_ * 100) + '%' : ''}</span></span>
-      <span class="amt">${money(p.value, p.currency)}<small class="conv ${p.pl >= 0 ? 'pos' : 'neg'}">${sign(p.pl, p.currency)}${pct(p.pl, p.value)}</small></span></div>`).join('')}</div>` : empty('chart', 'Sem posições', 'Ainda não há ações nem ETF nesta conta.')}
+      <div class="h-sub">${t.error ? 'Sem ligação, dados das' : 'Atualizado às'} ${time}</div></section>
+    <div class="lgrid">
+      ${stat('Total investido', eur(v(t.cost)))}${stat('Vale agora', eur(v(t.invested)))}
+      ${stat('Ganho / perda total', sign(v(t.pl), viewCur()) + `<em>${pct(t.pl, t.cost)}</em>`, cls(t.pl))}
+      ${stat(day?.label || 'Últimas 24h', known.length ? sign(v(dayTotal), viewCur()) + `<em>${pct(dayTotal, t.invested - dayTotal)}</em>` : 'A recolher…', known.length ? cls(dayTotal) : '')}
+      ${stat('Dinheiro livre (por investir)', eur(v(t.cash)), '', 'wide')}</div>
+    ${invChart(t, v)}
+    ${t.positions.length ? `<div class="card list accs inv">${t.positions.map((p, i) => `<div class="tx">${bankLogo(p.name)}
+      <span class="tmain"><span class="t">${esc(p.name)}</span><span class="tmeta">Investido ${money(p.cost, p.currency)}</span><span class="tmeta">${p.qty.toLocaleString('pt-PT', { maximumFractionDigits: 4 })} un. · ${t.invested > 0 ? Math.round(p.value / t.invested * 100) : 0}% do total</span></span>
+      <span class="amt">${money(p.value, p.currency)}<small class="conv ${cls(p.pl)}">${sign(p.pl, p.currency)}${pct(p.pl, p.cost)}</small><small class="conv">${changes[i] == null ? '' : (day.label === 'Últimas 24h' ? '24h ' : 'hoje ') + `<span class="${cls(changes[i])}">${sign(changes[i], p.currency)}</span>`}</small></span></div>`).join('')}</div>` : empty('chart', 'Sem posições', 'Ainda não há ações nem ETF nesta conta.')}
     <p class="fine">Só leitura. Os valores vêm do Trading 212.</p>`;
 }
 
@@ -1118,7 +1156,7 @@ document.addEventListener('touchend', ptrEnd);
 document.addEventListener('touchcancel', ptrEnd);
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr],[data-acctab]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr],[data-acctab],[data-invr]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
@@ -1147,6 +1185,7 @@ document.addEventListener('click', e => {
     if (p.mode === 'month') state.month = (td >= prev.from && td <= prev.to ? td : prev.from).slice(0, 7);
     state.enter = true; return render();
   }
+  if (t.dataset.invr) { state.invRange = t.dataset.invr; return render(); }
   if (t.dataset.acctab) { state.accTab = t.dataset.acctab; state.enter = true; return render(); }
   if (t.dataset.editacc) return accForm(accById(t.dataset.editacc));
   if (t.dataset.edittr) return transferForm((state.transfers || []).find(x => x.id === t.dataset.edittr));
