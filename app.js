@@ -570,24 +570,25 @@ async function loadT212() {
   finally { t212Busy = false; render(); }
 }
 const t212Pl = (pl, cur) => `<small class="conv ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : '−'}${money(Math.abs(pl), cur)}</small>`;
-function t212Row() {
+const hasT212 = () => !!S && S.repo.toLowerCase() === T212_REPO;
+const accTabs = () => hasT212() ? `<div class="h-modes three two" role="tablist">${[['cash', 'wallet', 'À ordem'], ['inv', 'chart', 'Investimentos']].map(([k, i, l]) => `<button type="button" class="${(state.accTab || 'cash') === k ? 'on' : ''}" data-acctab="${k}" aria-pressed="${(state.accTab || 'cash') === k}">${ic(i)} ${l}</button>`).join('')}</div>` : '';
+function viewInvest() {
   const t = state.t212;
-  if (!S || S.repo.toLowerCase() !== T212_REPO) return '';
   if (!t) loadT212();
-  const ok = t && t.total != null;
-  return `<button type="button" class="tx" data-act="t212">${bankLogo('Trading 212')}
-    <span class="tmain"><span class="t">Trading 212</span><span class="tmeta">${!t ? 'A carregar…' : t.error ? esc(t.error) : 'Investimentos · ao vivo'}</span></span>
-    <span class="amt">${ok ? money(t.total, t.currency) + t212Pl(t.pl, t.currency) : '…'}</span></button>`;
-}
-function t212Sheet() {
-  const t = state.t212;
-  if (!t || t.total == null) return loadT212();
-  const line = (l, v) => `<div class="lg"><span class="grow">${l}</span><b>${v}</b></div>`;
+  if (!t || t.total == null) return t?.error ? empty('chart', 'Sem ligação ao Trading 212', esc(t.error) + ' — carrega em atualizar.') : skeleton();
+  const v = n => convert(n, t.currency, viewCur());
+  const sign = (n, cur) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n), cur)}`;
+  const pct = (pl, value) => { const cost = value - pl; return cost > 0 ? ` (${pl >= 0 ? '+' : '−'}${Math.abs(pl / cost * 100).toLocaleString('pt-PT', { maximumFractionDigits: 1 })}%)` : ''; };
+  const stat = (label, value, cls = '') => `<div class="lstat"><small>${label}</small><b class="${cls}">${value}</b></div>`;
   const time = new Date(t.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
-  modal(`<form>${sheetHead('Trading 212')}
-    <div class="legend">${line('Valor total', money(t.total, t.currency))}${line('Investido (valor atual)', money(t.invested, t.currency))}${line('Custo', money(t.cost, t.currency))}${line('Ganho / perda', `<span class="${t.pl >= 0 ? 'pos' : 'neg'}">${t.pl >= 0 ? '+' : '−'}${money(Math.abs(t.pl), t.currency)}</span>`)}${line('Dinheiro livre', money(t.cash, t.currency))}</div>
-    ${t.positions.map(p => `<div class="tx">${bankLogo(p.name)}<span class="tmain"><span class="t">${esc(p.name)}</span><span class="tmeta">${p.qty.toLocaleString('pt-PT', { maximumFractionDigits: 4 })} un.</span></span><span class="amt">${money(p.value, p.currency)}${t212Pl(p.pl, p.currency)}</span></div>`).join('')}
-    <p class="fine">Atualizado às ${time}. Só leitura.</p></form>`);
+  const sum_ = t.positions.reduce((a, p) => a + Math.max(p.value, 0), 0);
+  return `<section class="hero">${heroLabel('Trading 212')}<div class="hero-v" data-v="${v(t.total)}">${bigMoney(v(t.total))}</div>
+      <div class="h-sub">${sign(v(t.pl), viewCur())}${pct(t.pl, t.invested)} · ${t.error ? 'sem ligação, dados das' : 'atualizado às'} ${time}</div></section>
+    <div class="lgrid">${stat('Investido (valor atual)', eur(v(t.invested)))}${stat('Custo', eur(v(t.cost)))}${stat('Ganho / perda', sign(v(t.pl), viewCur()), t.pl >= 0 ? 'pos' : 'neg')}${stat('Dinheiro livre', eur(v(t.cash)))}</div>
+    ${t.positions.length ? `<div class="card list accs">${t.positions.map(p => `<div class="tx">${bankLogo(p.name)}
+      <span class="tmain"><span class="t">${esc(p.name)}</span><span class="tmeta">${p.qty.toLocaleString('pt-PT', { maximumFractionDigits: 4 })} un.${sum_ > 0 ? ' · ' + Math.round(p.value / sum_ * 100) + '%' : ''}</span></span>
+      <span class="amt">${money(p.value, p.currency)}<small class="conv ${p.pl >= 0 ? 'pos' : 'neg'}">${sign(p.pl, p.currency)}${pct(p.pl, p.value)}</small></span></div>`).join('')}</div>` : empty('chart', 'Sem posições', 'Ainda não há ações nem ETF nesta conta.')}
+    <p class="fine">Só leitura. Os valores vêm do Trading 212.</p>`;
 }
 
 // ---------- Contas e transferências ----------
@@ -623,25 +624,27 @@ function bankLogo(name, sm) {
 const pickAcc = (name, cur, accs, none) => `<input type="hidden" name="${name}" value="${esc(cur)}"><div class="picks accp" data-pick="${name}">${none ? `<button type="button" data-val="" class="${!cur ? 'on' : ''}">Nenhuma</button>` : ''}${accs.map(a => `<button type="button" data-val="${esc(a.id)}" class="${a.id === cur ? 'on' : ''}" style="--c:${colorOf(a.name)}">${bankLogo(a.name, true)}${esc(a.name)}</button>`).join('')}</div>`;
 
 function viewContas() {
+  if (hasT212() && state.accTab === 'inv') return accTabs() + viewInvest();
   const c = state.config, accs = c.accounts;
-  if (!accs.length && !t212Row()) return `<section class="card">${empty('wallet', 'Ainda não tens contas', 'Adiciona cada conta (Nordea, Revolut, Caixa…) com o dinheiro que tens nela. Os movimentos ligados a uma conta atualizam o saldo.')}
+  if (!accs.length) return accTabs() + `<section class="card">${empty('wallet', 'Ainda não tens contas', 'Adiciona cada conta (Nordea, Revolut, Caixa…) com o dinheiro que tens nela. Os movimentos ligados a uma conta atualizam o saldo.')}
     <button class="btn primary block lg" data-act="addacc">${ic('plus')} Adicionar conta</button></section>`;
   const bals = accs.map(accBal), ready = bals.every(b => b != null);
   const inView = accs.map((a, i) => bals[i] == null ? 0 : convert(bals[i], a.currency, viewCur()));
-  const live = t212Row(), tv = state.t212?.total != null && live ? convert(state.t212.total, state.t212.currency, viewCur()) : 0;
-  const total = ready ? inView.reduce((t, v) => t + v, tv) : null;
-  const pos = inView.reduce((t, v) => t + Math.max(v, 0), Math.max(tv, 0));
+  const total = ready ? inView.reduce((t, v) => t + v, 0) : null;
+  const pos = inView.reduce((t, v) => t + Math.max(v, 0), 0);
+  if (hasT212() && !state.t212) loadT212();
+  const tv = hasT212() && state.t212?.total != null ? convert(state.t212.total, state.t212.currency, viewCur()) : null;
   const share = i => pos > 0 ? Math.max(inView[i], 0) / pos * 100 : 0;
   const trs = [...(state.transfers || [])].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 8);
   const nm = id => accById(id)?.name || '(conta apagada)';
   const order = accs.map((a, i) => i).sort((x, y) => inView[y] - inView[x]);
-  return `<section class="hero">${heroLabel('Total em contas')}<div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div>
-      <div class="h-sub">${accs.length + (live ? 1 : 0)} conta${accs.length + (live ? 1 : 0) > 1 ? 's' : ''}${new Set(accs.map(a => a.currency)).size > 1 ? ' · ' + [...new Set(accs.map(a => a.currency))].join(' + ') : ''}</div></section>
+  return `${accTabs()}<section class="hero">${heroLabel(hasT212() ? 'Total à ordem' : 'Total em contas')}<div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div>
+      <div class="h-sub">${accs.length} conta${accs.length > 1 ? 's' : ''}${new Set(accs.map(a => a.currency)).size > 1 ? ' · ' + [...new Set(accs.map(a => a.currency))].join(' + ') : ''}${total != null && tv != null ? ` · com investimentos: ${eur(total + tv)}` : ''}</div></section>
     <div class="qa"><button type="button" data-act="addtransfer"><span class="c">${ic('repeat')}</span>Transferir</button><button type="button" data-act="addacc"><span class="c">${ic('plus')}</span>Nova conta</button></div>
     ${ready && pos > 0 ? `<section class="card"><div class="card-h"><h2>Onde está o dinheiro</h2></div>
-      <div class="dist" role="img" aria-label="Distribuição do dinheiro por conta">${tv > 0 ? `<i style="--w:${(tv / pos * 100).toFixed(2)};--c:#00a7e1"></i>` : ''}${order.filter(i => share(i) > 0).map(i => `<i style="--w:${share(i).toFixed(2)};--c:${brandCol(accs[i].name)}"></i>`).join('')}</div>
-      <div class="dleg">${tv > 0 ? `<span><i style="--c:#00a7e1"></i>Trading 212 <b>${Math.round(tv / pos * 100)}%</b></span>` : ''}${order.filter(i => share(i) > 0).map(i => `<span><i style="--c:${brandCol(accs[i].name)}"></i>${esc(accs[i].name)} <b>${Math.round(share(i))}%</b></span>`).join('')}</div></section>` : ''}
-    <div class="card list accs">${live}${accs.map((a, i) => `<button type="button" class="tx" data-editacc="${esc(a.id)}">
+      <div class="dist" role="img" aria-label="Distribuição do dinheiro por conta">${order.filter(i => share(i) > 0).map(i => `<i style="--w:${share(i).toFixed(2)};--c:${brandCol(accs[i].name)}"></i>`).join('')}</div>
+      <div class="dleg">${order.filter(i => share(i) > 0).map(i => `<span><i style="--c:${brandCol(accs[i].name)}"></i>${esc(accs[i].name)} <b>${Math.round(share(i))}%</b></span>`).join('')}</div></section>` : ''}
+    <div class="card list accs">${accs.map((a, i) => `<button type="button" class="tx" data-editacc="${esc(a.id)}">
       ${bankLogo(a.name)}
       <span class="tmain"><span class="t">${esc(a.name)}</span><span class="tmeta">${esc(a.currency)}${ready && share(i) > 0 ? ' · ' + Math.round(share(i)) + '% do total' : ''}</span></span>
       <span class="amt ${bals[i] < 0 ? 'neg' : ''}">${bals[i] == null ? '…' : money(bals[i], a.currency)}${bals[i] != null && a.currency !== viewCur() ? `<small class="conv">≈ ${eur(inView[i])}</small>` : ''}</span></button>`).join('')}</div>
@@ -1115,7 +1118,7 @@ document.addEventListener('touchend', ptrEnd);
 document.addEventListener('touchcancel', ptrEnd);
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr],[data-acctab]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
@@ -1144,6 +1147,7 @@ document.addEventListener('click', e => {
     if (p.mode === 'month') state.month = (td >= prev.from && td <= prev.to ? td : prev.from).slice(0, 7);
     state.enter = true; return render();
   }
+  if (t.dataset.acctab) { state.accTab = t.dataset.acctab; state.enter = true; return render(); }
   if (t.dataset.editacc) return accForm(accById(t.dataset.editacc));
   if (t.dataset.edittr) return transferForm((state.transfers || []).find(x => x.id === t.dataset.edittr));
   if (t.dataset.editentry) { const x = state.config.loan?.entries.find(x => x.id === t.dataset.editentry); return x && entryForm(x); }
@@ -1171,7 +1175,6 @@ document.addEventListener('click', e => {
     case 'find': state.tab = 'mov'; state.enter = true; render(); return $('[data-filter="q"]')?.focus();
     case 'addrec': return recForm();
     case 'addacc': return accForm();
-    case 't212': return t212Sheet();
     case 'addtransfer': return transferForm();
     case 'delacc': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta conta? Os movimentos e transferências ligados ficam, mas deixam de contar para o saldo.')) return; $('#dlg')?.close();
       return run(() => mutateConfig(c => { c.accounts = c.accounts.filter(x => x.id !== id); }, 'apaga conta')); }

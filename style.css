@@ -493,3 +493,6 @@ main>.ttl,#app>.ttl{color:#fff;max-width:604px;margin:0 auto 10px}
 .flow{margin:0 0 14px}
 .pill>button .ic{width:23px;height:23px}
 .pill>button.on{color:var(--text);background:var(--navon)}
+.h-modes.three.two{grid-template-columns:1fr 1fr;margin-bottom:0}
+.lgrid .lstat b.pos{color:var(--in)}.lgrid .lstat b.neg{color:var(--out)}
+.accs div.tx{cursor:default}
