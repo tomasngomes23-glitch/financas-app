@@ -195,7 +195,7 @@ async function loadMonth(m) {
   const r = await readFile(`data/${m}.json`);
   state.months[m] = r ? (r.data.transactions || []) : [];
 }
-const refresh = () => run(async () => { await loadConfig(); await loadTransfers().catch(e => console.error(e)); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); });
+const refresh = () => run(async () => { loadT212(); await loadConfig(); await loadTransfers().catch(e => console.error(e)); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); });
 
 // ---------- login ----------
 async function doLogin(form) {
@@ -219,7 +219,7 @@ async function doLogin(form) {
 }
 function logout() {
   if (!confirm('Terminar sessão neste dispositivo?')) return;
-  localStorage.removeItem(LS); S = null; state.config = null; state.months = {}; render();
+  localStorage.removeItem(LS); S = null; state.config = null; state.months = {}; state.t212 = null; render();
 }
 
 // ---------- ícones & helpers visuais ----------
@@ -548,6 +548,87 @@ function viewFixasInner() {
 
 
 
+// ---------- Trading 212 (só leitura, através do nosso Worker) ----------
+const T212_URL = 'https://financas-t212.tomasngomes23.workers.dev/';
+const T212_REPO = 'tomasngomes23-glitch/financas-dados'; // o Worker só responde a quem tem este repo
+let t212Busy = false;
+async function loadT212() {
+  if (!S || S.repo.toLowerCase() !== T212_REPO || t212Busy) return;
+  t212Busy = true;
+  try {
+    const r = await fetch(T212_URL, { headers: { Authorization: `Bearer ${S.token}` } });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'Erro ' + r.status);
+    const s = j.summary || {}, c = s.cash || {}, i = s.investments || {};
+    const n = v => +v || 0;
+    state.t212 = { at: j.at, currency: s.currency || 'EUR', cash: n(c.availableToTrade) + n(c.inPies) + n(c.reservedForOrders),
+      invested: n(i.currentValue), cost: n(i.totalCost), pl: n(i.unrealizedProfitLoss),
+      history: j.history || [], positions: (j.positions || []).map(p => ({ ticker: p.instrument?.ticker || p.ticker, cost: n(p.walletImpact?.totalCost), name: p.instrument?.name || p.instrument?.ticker || p.ticker || '?', qty: n(p.quantity),
+        value: n(p.walletImpact?.currentValue), pl: n(p.walletImpact?.unrealizedProfitLoss), currency: p.walletImpact?.currency || s.currency || 'EUR' })).sort((a, b) => b.value - a.value) };
+    state.t212.total = state.t212.cash + state.t212.invested;
+  } catch (e) { console.error(e); state.t212 = { ...(state.t212 || {}), error: e.message || 'Sem ligação' }; }
+  finally { t212Busy = false; render(); }
+}
+const t212Pl = (pl, cur) => `<small class="conv ${pl >= 0 ? 'pos' : 'neg'}">${pl >= 0 ? '+' : '−'}${money(Math.abs(pl), cur)}</small>`;
+const hasT212 = () => !!S && S.repo.toLowerCase() === T212_REPO;
+const accTabs = () => hasT212() ? `<div class="h-modes three two" role="tablist">${[['cash', 'wallet', 'À ordem'], ['inv', 'chart', 'Investimentos']].map(([k, i, l]) => `<button type="button" class="${(state.accTab || 'cash') === k ? 'on' : ''}" data-acctab="${k}" aria-pressed="${(state.accTab || 'cash') === k}">${ic(i)} ${l}</button>`).join('')}</div>` : '';
+// ponto de comparação das 24h: o último com pelo menos 24h; enquanto não houver, o mais antigo (com 1h ou mais)
+function dayRef(hist, now) {
+  const ref = [...hist].reverse().find(h => now - Date.parse(h.t) >= 24 * 36e5);
+  if (ref) return { ref, label: 'Últimas 24h' };
+  const first = hist[0];
+  if (first && now - Date.parse(first.t) >= 36e5) return { ref: first, label: 'Desde as ' + new Date(first.t).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' }) };
+  return null;
+}
+// variação do preço × quantidade atual, para compras e depósitos não contarem como ganho
+function dayChange(p, ref) {
+  const was = ref?.p?.[p.ticker];
+  return was && was[1] > 0 && p.qty > 0 ? (p.value / p.qty - was[0] / was[1]) * p.qty : null;
+}
+const INV_RANGES = [['d', '24h', 1], ['w', '1S', 7], ['m', '1M', 31], ['all', 'Tudo', 36500]];
+function invChart(t, v) {
+  const key = state.invRange || 'm', days = INV_RANGES.find(r => r[0] === key)[2], now = Date.parse(t.at);
+  const pts = [...t.history.map(h => ({ t: Date.parse(h.t), v: h.v, c: h.c })).filter(h => h.t < now), { t: now, v: t.invested, c: t.cost }].filter(h => now - h.t <= days * 864e5);
+  const tabs = `<div class="h-modes">${INV_RANGES.map(([k, l]) => `<button type="button" class="${k === key ? 'on' : ''}" data-invr="${k}" aria-pressed="${k === key}">${l}</button>`).join('')}</div>`;
+  let body = '<p class="hint">O gráfico começa a desenhar-se a partir de agora, com um ponto por hora.</p>';
+  if (pts.length > 1) {
+    const all = pts.flatMap(h => [h.v, h.c]), lo = Math.min(...all), span = (Math.max(...all) - lo) || 1, from = pts[0].t, dur = (now - from) || 1;
+    const line = k => pts.map((h, i) => `${i ? 'L' : 'M'}${((h.t - from) / dur * 100).toFixed(2)},${(94 - (h[k] - lo) / span * 88).toFixed(2)}`).join(' ');
+    const when = ms => new Date(ms).toLocaleString('pt-PT', days <= 1 ? { hour: '2-digit', minute: '2-digit' } : { day: 'numeric', month: 'short' });
+    body = `<div class="chart"><svg viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evolução do valor investido">
+        <path d="${line('c')}" class="cost" vector-effect="non-scaling-stroke"/><path d="${line('v')}" class="ln" vector-effect="non-scaling-stroke"/></svg></div>
+      <div class="axis"><span>${when(from)}</span><span>${when(now)}</span></div>
+      <div class="cal-legend"><span><i style="--c:var(--primary)"></i>Valor ${eur(v(t.invested))}</span><span><i style="--c:var(--muted)"></i>Investido ${eur(v(t.cost))}</span></div>`;
+  }
+  return `<section class="card evo"><div class="card-h"><h2>Evolução</h2></div>${tabs}${body}</section>`;
+}
+function viewInvest() {
+  const t = state.t212;
+  if (!t) loadT212();
+  if (!t || t.total == null) return t?.error ? empty('chart', 'Sem ligação ao Trading 212', esc(t.error) + ' — carrega em atualizar.') : skeleton();
+  const v = n => convert(n, t.currency, viewCur());
+  const sign = (n, cur) => `${n >= 0 ? '+' : '−'}${money(Math.abs(n), cur)}`;
+  const cls = n => n >= 0 ? 'pos' : 'neg';
+  const pct = (gain, base) => base > 0 ? ` (${gain >= 0 ? '+' : '−'}${Math.abs(gain / base * 100).toLocaleString('pt-PT', { maximumFractionDigits: 2 })}%)` : '';
+  const stat = (label, value, c = '', wide = '') => `<div class="lstat ${wide}"><small>${label}</small><b class="${c}">${value}</b></div>`;
+  const now = Date.parse(t.at), day = dayRef(t.history, now);
+  const changes = t.positions.map(p => day ? dayChange(p, day.ref) : null);
+  const known = changes.filter(x => x != null), dayTotal = known.reduce((a, x) => a + x, 0);
+  const time = new Date(t.at).toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' });
+  return `<section class="hero">${heroLabel('Trading 212')}<div class="hero-v" data-v="${v(t.total)}">${bigMoney(v(t.total))}</div>
+      <div class="h-sub">${t.error ? 'Sem ligação, dados das' : 'Atualizado às'} ${time}</div></section>
+    <div class="lgrid">
+      ${stat('Total investido', eur(v(t.cost)))}${stat('Vale agora', eur(v(t.invested)))}
+      ${stat('Ganho / perda total', sign(v(t.pl), viewCur()) + `<em>${pct(t.pl, t.cost)}</em>`, cls(t.pl))}
+      ${stat(day?.label || 'Últimas 24h', known.length ? sign(v(dayTotal), viewCur()) + `<em>${pct(dayTotal, t.invested - dayTotal)}</em>` : 'A recolher…', known.length ? cls(dayTotal) : '')}
+      ${stat('Dinheiro livre (por investir)', eur(v(t.cash)), '', 'wide')}</div>
+    ${invChart(t, v)}
+    ${t.positions.length ? `<div class="card list accs inv">${t.positions.map((p, i) => `<div class="tx">${bankLogo(p.name)}
+      <span class="tmain"><span class="t">${esc(p.name)}</span><span class="tmeta">Investido ${money(p.cost, p.currency)}</span><span class="tmeta">${p.qty.toLocaleString('pt-PT', { maximumFractionDigits: 4 })} un. · ${t.invested > 0 ? Math.round(p.value / t.invested * 100) : 0}% do total</span></span>
+      <span class="amt">${money(p.value, p.currency)}<small class="conv ${cls(p.pl)}">${sign(p.pl, p.currency)}${pct(p.pl, p.cost)}</small><small class="conv">${changes[i] == null ? '' : (day.label === 'Últimas 24h' ? '24h ' : 'hoje ') + `<span class="${cls(changes[i])}">${sign(changes[i], p.currency)}</span>`}</small></span></div>`).join('')}</div>` : empty('chart', 'Sem posições', 'Ainda não há ações nem ETF nesta conta.')}
+    <p class="fine">Só leitura. Os valores vêm do Trading 212.</p>`;
+}
+
 // ---------- Contas e transferências ----------
 const LSA = 'financas.lastacc';
 const lastAcc = () => { const l = localStorage.getItem(LSA); return state.config.accounts.some(a => a.id === l) ? l : ''; };
@@ -569,7 +650,7 @@ function accBal(a) { // null enquanto faltam meses (e pede-os)
   return round2((+a.opening || 0) + movesFor(a));
 }
 // logos: ícones de marca (Simple Icons, CC0) sobre a cor da marca; Nordea e CGD são crachás simples
-const BANKS = {"revolut":{"k":["revolut"],"c":"#5b6574","bg":"#0b0d10","fg":"#fff","d":"M20.9133 6.9566C20.9133 3.1208 17.7898 0 13.9503 0H2.424v3.8605h10.9782c1.7376 0 3.177 1.3651 3.2087 3.043.016.84-.2994 1.633-.8878 2.2324-.5886.5998-1.375.9303-2.2144.9303H9.2322a.2756.2756 0 0 0-.2755.2752v3.431c0 .0585.018.1142.052.1612L16.2646 24h5.3114l-7.2727-10.094c3.6625-.1838 6.61-3.2612 6.61-6.9494zM6.8943 5.9229H2.424V24h4.4704z"},"wise":{"k":["wise","transferwise"],"bg":"#9fe870","fg":"#163300","d":"M6.488 7.469 0 15.05h11.585l1.301-3.576H7.922l3.033-3.507.01-.092L8.993 4.48h8.873l-6.878 18.925h4.706L24 .595H2.543l3.945 6.874Z"},"n26":{"k":["n26"],"bg":"#36a18b","fg":"#fff","d":"M0 3.803v1.195h7.436V3.803H0zM12.69 7.29c-2.034 0-3.038 1.252-3.038 2.684 0 .234.027.468.092.728l1.393.135a3.697 3.697 0 0 1-.09-.793c0-1.072.71-1.586 1.598-1.586.866 0 1.507.485 1.507 1.652 0 1.186-.58 1.995-1.464 2.88-.925.923-2.4 2.027-3.112 2.534v1.092h6.135v-1.195h-4.168c.695-.48 1.69-1.279 2.133-1.72.502-.503 1.931-1.794 1.931-3.636 0-1.903-1.24-2.775-2.918-2.775zm8.34 0c-1.976 0-3.454 1.517-3.454 4.916 0 3.017 1.233 4.508 3.356 4.508 1.754 0 3.068-1.198 3.068-3.172 0-1.542-.823-3.066-2.793-3.066-1.1 0-1.884.51-2.281 1.263 0-1.78.62-3.33 2.094-3.33.937 0 1.309.538 1.507 1.422l1.366-.271c-.321-1.527-1.292-2.27-2.864-2.27zM.075 7.389v9.228h1.33v-6.312c0-.56-.013-.898-.039-1.223h.026c.136.372.298.699.539 1.123l3.732 6.412h1.69V7.39H6.04v6.31c0 .56.013.898.04 1.223h-.028a7.252 7.252 0 0 0-.537-1.123L1.783 7.389H.076zm20.817 4.185c1.114 0 1.744.822 1.744 1.992 0 1.256-.717 2.034-1.701 2.034-1.09 0-1.843-1.001-1.973-2.329.33-1.133 1.063-1.697 1.93-1.697zM0 19.008v1.19h7.436v-1.19H0z"},"paypal":{"k":["paypal"],"bg":"#003087","fg":"#fff","d":"M15.607 4.653H8.941L6.645 19.251H1.82L4.862 0h7.995c3.754 0 6.375 2.294 6.473 5.513-.648-.478-2.105-.86-3.722-.86m6.57 5.546c0 3.41-3.01 6.853-6.958 6.853h-2.493L11.595 24H6.74l1.845-11.538h3.592c4.208 0 7.346-3.634 7.153-6.949a5.24 5.24 0 0 1 2.848 4.686M9.653 5.546h6.408c.907 0 1.942.222 2.363.541-.195 2.741-2.655 5.483-6.441 5.483H8.714Z"},"monzo":{"k":["monzo"],"bg":"#14233c","fg":"#ff4f40","d":"M4.244 1.174a.443.443 0 00-.271.13l-3.97 3.97-.001.001c3.884 3.882 8.093 8.092 11.748 11.748v-8.57L4.602 1.305a.443.443 0 00-.358-.131zm15.483 0a.443.443 0 00-.329.13L12.25 8.456v8.568L24 5.275c-1.316-1.322-2.647-2.648-3.97-3.97a.443.443 0 00-.301-.131zM0 5.979l.002 10.955c0 .294.118.577.326.785l4.973 4.976c.28.282.76.083.758-.314V12.037zm23.998.003l-6.06 6.061v10.338c-.004.399.48.6.76.314l4.974-4.976c.208-.208.326-.49.326-.785z"},"klarna":{"k":["klarna"],"bg":"#ffb3c7","fg":"#0b051d","d":"M4.592 2v20H0V2h4.592zm11.46 0c0 4.194-1.583 8.105-4.415 11.068l-.278.283L17.702 22h-5.668l-6.893-9.4 1.779-1.332c2.858-2.14 4.535-5.378 4.637-8.924L11.562 2h4.49zM21.5 17a2.5 2.5 0 110 5 2.5 2.5 0 010-5z"},"nubank":{"k":["nubank"],"bg":"#820ad1","fg":"#fff","d":"M7.2795 5.4336c-1.1815 0-2.1846.4628-2.9432 1.252h-.002c-.0541-.0022-.1074-.002-.162-.002-1.5436 0-2.9925.8835-3.699 2.2559-.3088.5996-.4234 1.2442-.459 1.9003-.0321.589 0 1.1863 0 1.7696v5.6523H3.184s.0022-2.784 0-5.1777c-.0014-1.6112-.0118-3.0471 0-3.3418.056-1.3937.4372-2.3053 1.1484-3.0508 2.3585.0018 3.8852 1.6091 3.9705 4.168.0196.5874.0254 3.7304.0254 3.7304v3.672h3.1678v-4.965c0-1.5007.0127-2.8006-.0918-3.6952-.292-2.5-1.821-4.168-4.1248-4.168zm8.3903.3008l-3.166.0039v4.9648c0 1.5009-.0127 2.8007.0919 3.6953.2921 2.5001 1.821 4.168 4.1248 4.168 1.1815 0 2.1846-.4628 2.9432-1.252.0003-.0003.0016.0004.002 0 .0542.0023.1093.002.164.002 1.5435 0 2.9905-.8835 3.6971-2.2558.3088-.5997.4233-1.2442.459-1.9004.032-.5889 0-1.1862 0-1.7695V5.7383H20.816s-.0022 2.784 0 5.1777c.0015 1.6113.0119 3.047 0 3.3418-.056 1.3935-.4372 2.3053-1.1483 3.0508-2.3586-.0018-3.8853-1.6091-3.9706-4.168-.0196-.5874-.0273-2.0437-.0273-3.7324Z"},"caixabank":{"k":["caixabank"],"bg":"#007eae","fg":"#fff","d":"M4.938 16c.183 0 .315.13.487.1.239.09.212.383.462.455.19.384.312.797.419 1.21-.077.244.129.384.056.608l.072.04a1.8 1.8 0 0 1-.114.716c.038.426-.17.78-.353 1.14-.13.083-.19.314-.372.273-.323.102-.353.584-.748.524-.25.189-.596.083-.895.09-.176-.09-.419-.067-.536-.22a3.3 3.3 0 0 1-.84-.57c-.102-.22-.333-.318-.363-.57.09-.302-.1-.576-.02-.88l-.06-.504.19-.87c.326-.171.235-.561.558-.683.2-.467.683-.566 1.059-.797.14-.03.311.05.422-.08.205-.03.394.179.577.018m1.496-3.682c.202.14.19.422.372.566l.092.622-.456.669c-.573.303-1.431.433-1.967-.054-.304-.269-.383-.664-.304-1.059l.213-.573c.122-.084.28-.103.365-.243.28-.182.645-.14.967-.213.244.08.607-.05.718.282zm14.967-9.766c-.084 1.424-1.253 2.38-1.868 3.584-.266.714-.89 1.14-1.33 1.784-.405.418-.796.87-1.134 1.334.06.333.418.424.618.667.456.27.502.786.896 1.102.232 0 .232.341.487.3.535.577.967 1.173 1.412 1.795a1.3 1.3 0 0 0 .37.607c.355.514.647 1.064 1.01 1.584.055.585.549.979.7 1.526.22.292.312.635.513.926.316.684.524 1.406.9 2.062.069.152-.023.3-.103.41-.14.114-.25-.091-.414-.06a14 14 0 0 1-2.38-1.2c-.79-.638-1.656-1.09-2.43-1.758-.304-.076-.428-.433-.71-.574-.747-.462-1.344-1.131-2.1-1.563-.341-.266-.683-.518-1.028-.79-.266-.027-.354-.331-.607-.422-.563-.342-1.08-.82-1.656-1.14-.05.077 0 .203-.05.282-.383.373-.28.949-.554 1.364-.01.595-.425 1.028-.596 1.556-.475.846-.888 1.712-1.382 2.55-.657.87-1.01 1.919-1.937 2.614-.205.253-.436.383-.686.546-.114-.03-.274-.012-.304-.152-.114-.212.03-.532-.121-.725.132-.297.05-.627.113-.95l-.053-.14c.01-.444.23-.82.14-1.272a3 3 0 0 0 .206-.91 5 5 0 0 0 .303-1.212 1.5 1.5 0 0 0 .153-.836c.098-.265.117-.576.39-.77.039-.17 0-.342.03-.524.27-.827.608-1.625.817-2.471 0-.061-.06-.08-.103-.092-.596-.03-1.15.092-1.705-.06a14 14 0 0 1-2.695-.311c-.348-.07-.774-.027-1.097-.23-.209.009-.452.05-.653-.063-.418-.2-.919-.167-1.329-.391-.315.038-.54-.16-.82-.19-.274.019-.425-.212-.615-.364v-.092c.5-.683 1.31-.876 2.038-1.139.714-.224 1.511-.243 2.26-.395.475-.08.987.05 1.465-.03.858.02 1.682.16 2.532.182.282.038.544.172.828.16l-.01-.122-.8-1.09c-.302-.705-.857-1.302-1.046-2.05-.182-.219-.012-.553-.152-.796-.011-.11.075-.19.13-.282.17-.068.363.05.535-.06.515.12.986.303 1.503.405.53.21 1.078.422 1.556.776.593.425 1.31.698 1.773 1.351.125.114.316.133.475.091.14-.019.17-.19.303-.243.627-.39 1.334-.615 1.948-1.048.255-.25.657-.28.81-.627.189-.09.36-.212.565-.265.353-.247.707-.52 1.09-.72a1.1 1.1 0 0 0 .515-.244c.627-.342 1.284-.627 1.88-1.02.13-.355.524-.27.805-.355.14.034.334.012.395.19z"},"nordea":{"k":["nordea"],"bg":"#00005e","fg":"#fff","t":"N"},"cgd":{"k":["cgd","caixa geral"],"bg":"#0b5cad","fg":"#fff","t":"CGD"}};
+const BANKS = {"trading212":{"k":["trading 212","trading212"],"bg":"#00a7e1","fg":"#fff","t":"212"},"revolut":{"k":["revolut"],"c":"#5b6574","bg":"#0b0d10","fg":"#fff","d":"M20.9133 6.9566C20.9133 3.1208 17.7898 0 13.9503 0H2.424v3.8605h10.9782c1.7376 0 3.177 1.3651 3.2087 3.043.016.84-.2994 1.633-.8878 2.2324-.5886.5998-1.375.9303-2.2144.9303H9.2322a.2756.2756 0 0 0-.2755.2752v3.431c0 .0585.018.1142.052.1612L16.2646 24h5.3114l-7.2727-10.094c3.6625-.1838 6.61-3.2612 6.61-6.9494zM6.8943 5.9229H2.424V24h4.4704z"},"wise":{"k":["wise","transferwise"],"bg":"#9fe870","fg":"#163300","d":"M6.488 7.469 0 15.05h11.585l1.301-3.576H7.922l3.033-3.507.01-.092L8.993 4.48h8.873l-6.878 18.925h4.706L24 .595H2.543l3.945 6.874Z"},"n26":{"k":["n26"],"bg":"#36a18b","fg":"#fff","d":"M0 3.803v1.195h7.436V3.803H0zM12.69 7.29c-2.034 0-3.038 1.252-3.038 2.684 0 .234.027.468.092.728l1.393.135a3.697 3.697 0 0 1-.09-.793c0-1.072.71-1.586 1.598-1.586.866 0 1.507.485 1.507 1.652 0 1.186-.58 1.995-1.464 2.88-.925.923-2.4 2.027-3.112 2.534v1.092h6.135v-1.195h-4.168c.695-.48 1.69-1.279 2.133-1.72.502-.503 1.931-1.794 1.931-3.636 0-1.903-1.24-2.775-2.918-2.775zm8.34 0c-1.976 0-3.454 1.517-3.454 4.916 0 3.017 1.233 4.508 3.356 4.508 1.754 0 3.068-1.198 3.068-3.172 0-1.542-.823-3.066-2.793-3.066-1.1 0-1.884.51-2.281 1.263 0-1.78.62-3.33 2.094-3.33.937 0 1.309.538 1.507 1.422l1.366-.271c-.321-1.527-1.292-2.27-2.864-2.27zM.075 7.389v9.228h1.33v-6.312c0-.56-.013-.898-.039-1.223h.026c.136.372.298.699.539 1.123l3.732 6.412h1.69V7.39H6.04v6.31c0 .56.013.898.04 1.223h-.028a7.252 7.252 0 0 0-.537-1.123L1.783 7.389H.076zm20.817 4.185c1.114 0 1.744.822 1.744 1.992 0 1.256-.717 2.034-1.701 2.034-1.09 0-1.843-1.001-1.973-2.329.33-1.133 1.063-1.697 1.93-1.697zM0 19.008v1.19h7.436v-1.19H0z"},"paypal":{"k":["paypal"],"bg":"#003087","fg":"#fff","d":"M15.607 4.653H8.941L6.645 19.251H1.82L4.862 0h7.995c3.754 0 6.375 2.294 6.473 5.513-.648-.478-2.105-.86-3.722-.86m6.57 5.546c0 3.41-3.01 6.853-6.958 6.853h-2.493L11.595 24H6.74l1.845-11.538h3.592c4.208 0 7.346-3.634 7.153-6.949a5.24 5.24 0 0 1 2.848 4.686M9.653 5.546h6.408c.907 0 1.942.222 2.363.541-.195 2.741-2.655 5.483-6.441 5.483H8.714Z"},"monzo":{"k":["monzo"],"bg":"#14233c","fg":"#ff4f40","d":"M4.244 1.174a.443.443 0 00-.271.13l-3.97 3.97-.001.001c3.884 3.882 8.093 8.092 11.748 11.748v-8.57L4.602 1.305a.443.443 0 00-.358-.131zm15.483 0a.443.443 0 00-.329.13L12.25 8.456v8.568L24 5.275c-1.316-1.322-2.647-2.648-3.97-3.97a.443.443 0 00-.301-.131zM0 5.979l.002 10.955c0 .294.118.577.326.785l4.973 4.976c.28.282.76.083.758-.314V12.037zm23.998.003l-6.06 6.061v10.338c-.004.399.48.6.76.314l4.974-4.976c.208-.208.326-.49.326-.785z"},"klarna":{"k":["klarna"],"bg":"#ffb3c7","fg":"#0b051d","d":"M4.592 2v20H0V2h4.592zm11.46 0c0 4.194-1.583 8.105-4.415 11.068l-.278.283L17.702 22h-5.668l-6.893-9.4 1.779-1.332c2.858-2.14 4.535-5.378 4.637-8.924L11.562 2h4.49zM21.5 17a2.5 2.5 0 110 5 2.5 2.5 0 010-5z"},"nubank":{"k":["nubank"],"bg":"#820ad1","fg":"#fff","d":"M7.2795 5.4336c-1.1815 0-2.1846.4628-2.9432 1.252h-.002c-.0541-.0022-.1074-.002-.162-.002-1.5436 0-2.9925.8835-3.699 2.2559-.3088.5996-.4234 1.2442-.459 1.9003-.0321.589 0 1.1863 0 1.7696v5.6523H3.184s.0022-2.784 0-5.1777c-.0014-1.6112-.0118-3.0471 0-3.3418.056-1.3937.4372-2.3053 1.1484-3.0508 2.3585.0018 3.8852 1.6091 3.9705 4.168.0196.5874.0254 3.7304.0254 3.7304v3.672h3.1678v-4.965c0-1.5007.0127-2.8006-.0918-3.6952-.292-2.5-1.821-4.168-4.1248-4.168zm8.3903.3008l-3.166.0039v4.9648c0 1.5009-.0127 2.8007.0919 3.6953.2921 2.5001 1.821 4.168 4.1248 4.168 1.1815 0 2.1846-.4628 2.9432-1.252.0003-.0003.0016.0004.002 0 .0542.0023.1093.002.164.002 1.5435 0 2.9905-.8835 3.6971-2.2558.3088-.5997.4233-1.2442.459-1.9004.032-.5889 0-1.1862 0-1.7695V5.7383H20.816s-.0022 2.784 0 5.1777c.0015 1.6113.0119 3.047 0 3.3418-.056 1.3935-.4372 2.3053-1.1483 3.0508-2.3586-.0018-3.8853-1.6091-3.9706-4.168-.0196-.5874-.0273-2.0437-.0273-3.7324Z"},"caixabank":{"k":["caixabank"],"bg":"#007eae","fg":"#fff","d":"M4.938 16c.183 0 .315.13.487.1.239.09.212.383.462.455.19.384.312.797.419 1.21-.077.244.129.384.056.608l.072.04a1.8 1.8 0 0 1-.114.716c.038.426-.17.78-.353 1.14-.13.083-.19.314-.372.273-.323.102-.353.584-.748.524-.25.189-.596.083-.895.09-.176-.09-.419-.067-.536-.22a3.3 3.3 0 0 1-.84-.57c-.102-.22-.333-.318-.363-.57.09-.302-.1-.576-.02-.88l-.06-.504.19-.87c.326-.171.235-.561.558-.683.2-.467.683-.566 1.059-.797.14-.03.311.05.422-.08.205-.03.394.179.577.018m1.496-3.682c.202.14.19.422.372.566l.092.622-.456.669c-.573.303-1.431.433-1.967-.054-.304-.269-.383-.664-.304-1.059l.213-.573c.122-.084.28-.103.365-.243.28-.182.645-.14.967-.213.244.08.607-.05.718.282zm14.967-9.766c-.084 1.424-1.253 2.38-1.868 3.584-.266.714-.89 1.14-1.33 1.784-.405.418-.796.87-1.134 1.334.06.333.418.424.618.667.456.27.502.786.896 1.102.232 0 .232.341.487.3.535.577.967 1.173 1.412 1.795a1.3 1.3 0 0 0 .37.607c.355.514.647 1.064 1.01 1.584.055.585.549.979.7 1.526.22.292.312.635.513.926.316.684.524 1.406.9 2.062.069.152-.023.3-.103.41-.14.114-.25-.091-.414-.06a14 14 0 0 1-2.38-1.2c-.79-.638-1.656-1.09-2.43-1.758-.304-.076-.428-.433-.71-.574-.747-.462-1.344-1.131-2.1-1.563-.341-.266-.683-.518-1.028-.79-.266-.027-.354-.331-.607-.422-.563-.342-1.08-.82-1.656-1.14-.05.077 0 .203-.05.282-.383.373-.28.949-.554 1.364-.01.595-.425 1.028-.596 1.556-.475.846-.888 1.712-1.382 2.55-.657.87-1.01 1.919-1.937 2.614-.205.253-.436.383-.686.546-.114-.03-.274-.012-.304-.152-.114-.212.03-.532-.121-.725.132-.297.05-.627.113-.95l-.053-.14c.01-.444.23-.82.14-1.272a3 3 0 0 0 .206-.91 5 5 0 0 0 .303-1.212 1.5 1.5 0 0 0 .153-.836c.098-.265.117-.576.39-.77.039-.17 0-.342.03-.524.27-.827.608-1.625.817-2.471 0-.061-.06-.08-.103-.092-.596-.03-1.15.092-1.705-.06a14 14 0 0 1-2.695-.311c-.348-.07-.774-.027-1.097-.23-.209.009-.452.05-.653-.063-.418-.2-.919-.167-1.329-.391-.315.038-.54-.16-.82-.19-.274.019-.425-.212-.615-.364v-.092c.5-.683 1.31-.876 2.038-1.139.714-.224 1.511-.243 2.26-.395.475-.08.987.05 1.465-.03.858.02 1.682.16 2.532.182.282.038.544.172.828.16l-.01-.122-.8-1.09c-.302-.705-.857-1.302-1.046-2.05-.182-.219-.012-.553-.152-.796-.011-.11.075-.19.13-.282.17-.068.363.05.535-.06.515.12.986.303 1.503.405.53.21 1.078.422 1.556.776.593.425 1.31.698 1.773 1.351.125.114.316.133.475.091.14-.019.17-.19.303-.243.627-.39 1.334-.615 1.948-1.048.255-.25.657-.28.81-.627.189-.09.36-.212.565-.265.353-.247.707-.52 1.09-.72a1.1 1.1 0 0 0 .515-.244c.627-.342 1.284-.627 1.88-1.02.13-.355.524-.27.805-.355.14.034.334.012.395.19z"},"nordea":{"k":["nordea"],"bg":"#00005e","fg":"#fff","t":"N"},"cgd":{"k":["cgd","caixa geral"],"bg":"#0b5cad","fg":"#fff","t":"CGD"}};
 const brandCol = n => { const b = bankOf(n); return b ? (b.c || b.bg) : colorOf(n); };
 const bankOf = name => { const n = String(name || '').toLowerCase(); return Object.values(BANKS).find(b => b.k.some(k => n.includes(k))); };
 function bankLogo(name, sm) {
@@ -581,19 +662,22 @@ function bankLogo(name, sm) {
 const pickAcc = (name, cur, accs, none) => `<input type="hidden" name="${name}" value="${esc(cur)}"><div class="picks accp" data-pick="${name}">${none ? `<button type="button" data-val="" class="${!cur ? 'on' : ''}">Nenhuma</button>` : ''}${accs.map(a => `<button type="button" data-val="${esc(a.id)}" class="${a.id === cur ? 'on' : ''}" style="--c:${colorOf(a.name)}">${bankLogo(a.name, true)}${esc(a.name)}</button>`).join('')}</div>`;
 
 function viewContas() {
+  if (hasT212() && state.accTab === 'inv') return accTabs() + viewInvest();
   const c = state.config, accs = c.accounts;
-  if (!accs.length) return `<section class="card">${empty('wallet', 'Ainda não tens contas', 'Adiciona cada conta (Nordea, Revolut, Caixa…) com o dinheiro que tens nela. Os movimentos ligados a uma conta atualizam o saldo.')}
+  if (!accs.length) return accTabs() + `<section class="card">${empty('wallet', 'Ainda não tens contas', 'Adiciona cada conta (Nordea, Revolut, Caixa…) com o dinheiro que tens nela. Os movimentos ligados a uma conta atualizam o saldo.')}
     <button class="btn primary block lg" data-act="addacc">${ic('plus')} Adicionar conta</button></section>`;
   const bals = accs.map(accBal), ready = bals.every(b => b != null);
   const inView = accs.map((a, i) => bals[i] == null ? 0 : convert(bals[i], a.currency, viewCur()));
   const total = ready ? inView.reduce((t, v) => t + v, 0) : null;
   const pos = inView.reduce((t, v) => t + Math.max(v, 0), 0);
+  if (hasT212() && !state.t212) loadT212();
+  const tv = hasT212() && state.t212?.total != null ? convert(state.t212.total, state.t212.currency, viewCur()) : null;
   const share = i => pos > 0 ? Math.max(inView[i], 0) / pos * 100 : 0;
   const trs = [...(state.transfers || [])].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 8);
   const nm = id => accById(id)?.name || '(conta apagada)';
   const order = accs.map((a, i) => i).sort((x, y) => inView[y] - inView[x]);
-  return `<section class="hero">${heroLabel('Total em contas')}<div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div>
-      <div class="h-sub">${accs.length} conta${accs.length > 1 ? 's' : ''}${new Set(accs.map(a => a.currency)).size > 1 ? ' · ' + [...new Set(accs.map(a => a.currency))].join(' + ') : ''}</div></section>
+  return `${accTabs()}<section class="hero">${heroLabel(hasT212() ? 'Total à ordem' : 'Total em contas')}<div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div>
+      <div class="h-sub">${accs.length} conta${accs.length > 1 ? 's' : ''}${new Set(accs.map(a => a.currency)).size > 1 ? ' · ' + [...new Set(accs.map(a => a.currency))].join(' + ') : ''}${total != null && tv != null ? ` · com investimentos: ${eur(total + tv)}` : ''}</div></section>
     <div class="qa"><button type="button" data-act="addtransfer"><span class="c">${ic('repeat')}</span>Transferir</button><button type="button" data-act="addacc"><span class="c">${ic('plus')}</span>Nova conta</button></div>
     ${ready && pos > 0 ? `<section class="card"><div class="card-h"><h2>Onde está o dinheiro</h2></div>
       <div class="dist" role="img" aria-label="Distribuição do dinheiro por conta">${order.filter(i => share(i) > 0).map(i => `<i style="--w:${share(i).toFixed(2)};--c:${brandCol(accs[i].name)}"></i>`).join('')}</div>
@@ -1072,7 +1156,7 @@ document.addEventListener('touchend', ptrEnd);
 document.addEventListener('touchcancel', ptrEnd);
 
 document.addEventListener('click', e => {
-  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr]');
+  const t = e.target.closest('[data-tab],[data-act],[data-edit],[data-editrec],[data-del],[data-addval],[data-addcur],[data-delrule],[data-seg] button,[data-pick] button,[data-pmode],[data-day],[data-hidesec],[data-editentry],[data-editacc],[data-edittr],[data-acctab],[data-invr]');
   if (!t) return;
   if (t.dataset.tab) { state.tab = t.dataset.tab; state.enter = true; return render(); }
   if (t.matches('[data-seg] button')) {
@@ -1101,6 +1185,8 @@ document.addEventListener('click', e => {
     if (p.mode === 'month') state.month = (td >= prev.from && td <= prev.to ? td : prev.from).slice(0, 7);
     state.enter = true; return render();
   }
+  if (t.dataset.invr) { state.invRange = t.dataset.invr; return render(); }
+  if (t.dataset.acctab) { state.accTab = t.dataset.acctab; state.enter = true; return render(); }
   if (t.dataset.editacc) return accForm(accById(t.dataset.editacc));
   if (t.dataset.edittr) return transferForm((state.transfers || []).find(x => x.id === t.dataset.edittr));
   if (t.dataset.editentry) { const x = state.config.loan?.entries.find(x => x.id === t.dataset.editentry); return x && entryForm(x); }
