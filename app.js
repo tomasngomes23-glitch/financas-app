@@ -195,7 +195,7 @@ async function loadMonth(m) {
   const r = await readFile(`data/${m}.json`);
   state.months[m] = r ? (r.data.transactions || []) : [];
 }
-const refresh = () => run(async () => { loadT212(); await loadConfig(); await loadTransfers().catch(e => console.error(e)); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); });
+const refresh = () => run(async () => { loadT212(); await loadConfig(); await loadTransfers().catch(e => console.error(e)); await loadRates(); try { await processInbox(); } catch (e) { console.error(e); toast(e.message, true); } await loadMonth(state.month); await autoRec(); });
 
 // ---------- login ----------
 async function doLogin(form) {
@@ -489,7 +489,7 @@ function viewResumo() {
   const inc = sum(tx.filter(t => t.kind === 'receita')), expTx = tx.filter(t => t.kind !== 'receita'), exp = sum(expTx), bal = inc - exp;
   const group = (list, key) => { const m = {}; list.forEach(t => m[t[key] || '—'] = (m[t[key] || '—'] || 0) + conv(t)); return Object.entries(m).sort((a, b) => b[1] - a[1]); };
   const hero = heroCard(r, inc, exp, bal, tx);
-  if (!tx.length) return hero + empty('inbox', 'Sem movimentos neste período', 'Carrega no + para adicionar o primeiro, ou gera as despesas fixas no separador Fixas.');
+  if (!tx.length) return hero + empty('inbox', 'Sem movimentos neste período', 'Carrega no + para adicionar o primeiro, as despesas fixas entram sozinhas no dia.');
   if (exp <= 0) return hero;
   const bySec = group(expTx, 'section'), byType = group(expTx, 'type'), byWho = group(expTx, 'who');
   const whoMax = byWho[0]?.[1] || 1;
@@ -535,15 +535,13 @@ function viewFixasInner() {
   const rec = state.config.recurring;
   const out = sum(rec.filter(r => r.kind !== 'receita')), inn = sum(rec.filter(r => r.kind === 'receita'));
   return `<section class="card"><div class="row between">
-      <div><div class="k">Despesas fixas / mês</div><div class="big">${eur(out)}</div>${inn ? `<div class="small muted">Receitas fixas: <span class="pos">${eur(inn)}</span></div>` : ''}</div>
+      <div><div class="k">Despesas fixas / mês</div><div class="big">${eur(out)}</div>${inn ? `<div class="small muted">Receitas fixas: <span class="pos">${eur(inn)}</span></div>` : ''}<div class="small muted">Entram sozinhas no dia</div></div>
       <button class="btn primary" data-act="addrec">${ic('plus')} Nova</button></div></section>
     ${rec.length ? `<div class="card list">${rec.map(r => `<button type="button" class="tx" data-editrec="${esc(r.id)}">
       <span class="tico day" style="--c:${colorOf(r.section)}"><b>${String(r.day).padStart(2, '0')}</b><small>dia</small></span>
       <span class="tmain"><span class="t">${esc(r.description)}</span><span class="tmeta">${esc(r.section)}${r.who ? ' · ' + esc(r.who) : ''}</span></span>
       <span class="amt ${r.kind === 'receita' ? 'pos' : ''}">${r.kind === 'receita' ? '+' : '−'}${money(r.amount, r.currency)}${(r.currency || 'EUR') !== viewCur() ? `<small class="conv">≈ ${eur(conv(r))}</small>` : ''}</span></button>`).join('')}</div>`
-      : empty('repeat', 'Ainda não há fixas', 'Adiciona a renda, internet, salário… e gera-as todos os meses com um toque.')}
-    <button class="btn primary block lg" data-act="genrec" ${rec.length ? '' : 'disabled'}>${ic('zap')} Gerar fixas de ${monthLabel(state.month)}</button>
-    <div style="height:12px"></div>${monthNav()}`;
+      : empty('repeat', 'Ainda não há fixas', 'Adiciona a renda, internet, salário… e entram sozinhas todos os meses, no dia.')}`;
 }
 
 
@@ -979,6 +977,7 @@ function recForm(r) {
     <label for="r-day">Dia do mês</label><input id="r-day" name="day" type="number" min="1" max="31" value="${r.day}" required>
     <label>Secção</label>${pick('section', [...new Set([...c.sections, r.section])], r.section)}
     <label>Quem</label>${pick('who', [...new Set([...c.people, r.who])], r.who)}
+    ${c.accounts.length ? `<label>Sai da conta</label>${pickAcc('account', isNew ? lastAcc() : (r.account || ''), c.accounts, true)}` : ''}
     <input type="hidden" name="id" value="${r.id || ''}">
     <div class="sheet-actions">${isNew ? '' : `<button type="button" class="btn danger" data-act="delrec" aria-label="Apagar">${ic('trash')}</button>`}
       <button class="btn primary lg grow">${ic('save')} Guardar</button></div></form>`);
@@ -1012,24 +1011,35 @@ async function saveRec(f) {
   const r = { id: f.id.value || uid(), kind: f.kind.value, currency: f.currency.value, description: f.description.value.trim(), amount: Math.abs(parseAmount(f.amount.value)),
     day: Math.min(31, Math.max(1, +f.day.value || 1)), section: f.section.value, type: 'Fixa', who: f.who.value };
   if (!r.amount || !r.description) return toast('Preenche descrição e valor', true);
+  if (f.account) r.account = f.account.value;
+  // fixa nova cujo dia já passou este mês só começa no próximo (para não duplicar o que já registaste)
+  const prev = state.config.recurring.find(x => x.id === r.id), td = todayStr();
+  r.done = prev ? prev.done : shiftMonth(td.slice(0, 7), r.day < +td.slice(8) ? 0 : -1);
   $('#dlg')?.close();
-  await run(() => mutateConfig(c => { const i = c.recurring.findIndex(x => x.id === r.id); i >= 0 ? c.recurring[i] = r : c.recurring.push(r); }, 'fixa ' + r.description), 'Guardado ✓');
+  await run(() => mutateConfig(c => { const i = c.recurring.findIndex(x => x.id === r.id); i >= 0 ? c.recurring[i] = r : c.recurring.push(r); }, 'fixa ' + r.description).then(autoRec), 'Guardado ✓');
 }
-async function genRec() {
-  const m = state.month, [y, mo] = m.split('-').map(Number), last = new Date(y, mo, 0).getDate();
-  let added = 0;
-  await run(async () => {
-    await mutateMonth(m, a => {
-      state.config.recurring.forEach(r => {
-        const id = `rec-${r.id}-${m}`; // id determinístico → nunca duplica
-        if (a.some(x => x.id === id)) return;
-        a.push({ id, recurringId: r.id, kind: r.kind, currency: r.currency || 'EUR', amount: r.amount, description: r.description, date: `${m}-${String(Math.min(r.day, last)).padStart(2, '0')}`,
-          section: r.section, type: 'Fixa', who: r.who || S.who, notes: '', updated: new Date().toISOString() });
-        added++;
-      });
-    }, `gerar fixas ${m}`);
-  });
-  toast(added ? `${added} fixas criadas` : 'Já estava tudo gerado');
+// Lança sozinha cada fixa quando chega o seu dia. `done` = último mês já tratado, para não repetir
+// (nem voltar a criar um movimento que tenhas apagado) e para apanhar meses em que a app não foi aberta.
+async function autoRec() {
+  const td = todayStr(), now = td.slice(0, 7), due = new Map(), done = {};
+  for (const r of state.config.recurring) {
+    if (!r.done) done[r.id] = shiftMonth(now, -1);
+    for (let m = r.done ? shiftMonth(r.done, 1) : now; m <= now; m = shiftMonth(m, 1)) {
+      const [y, mo] = m.split('-').map(Number), date = `${m}-${String(Math.min(r.day, new Date(y, mo, 0).getDate())).padStart(2, '0')}`;
+      if (date > td) break;
+      if (!due.has(m)) due.set(m, []);
+      due.get(m).push({ r, date }); done[r.id] = m;
+    }
+  }
+  for (const [m, list] of due) await mutateMonth(m, a => {
+    for (const { r, date } of list) {
+      const id = `rec-${r.id}-${m}`; // id determinístico → nunca duplica
+      if (a.some(x => x.id === id)) continue;
+      a.push({ id, recurringId: r.id, kind: r.kind, currency: r.currency || 'EUR', amount: r.amount, description: r.description, date,
+        section: r.section, type: 'Fixa', who: r.who || S.who, notes: '', account: r.account || '', updated: new Date().toISOString() });
+    }
+  }, `fixas ${m}`);
+  if (Object.keys(done).length) await mutateConfig(c => { c.recurring.forEach(r => { if (done[r.id]) r.done = done[r.id]; }); }, 'fixas em dia');
 }
 async function exportAll() {
   await run(async () => {
@@ -1232,7 +1242,6 @@ document.addEventListener('click', e => {
     case 'deltx': { const f = $('#dlg form'); return delTx(f.id.value, f.oldmonth.value); }
     case 'delrec': { const id = $('#dlg form').id.value; if (!confirm('Apagar esta fixa? (os movimentos já gerados ficam)')) return;
       $('#dlg')?.close(); return run(() => mutateConfig(c => { c.recurring = c.recurring.filter(x => x.id !== id); }, 'apaga fixa')); }
-    case 'genrec': return genRec();
     case 'export': return exportAll();
     case 'logout': return logout();
   }
@@ -1256,6 +1265,9 @@ document.addEventListener('change', e => {
   }
   if (e.target.dataset.prange) { state.period[e.target.dataset.prange] = e.target.value; return render(); } if (e.target.matches('[data-import]') && e.target.files[0]) { importFile(e.target.files[0]); e.target.value = ''; } });
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S && state.config && !state.busy) { state.months = {}; refresh(); } });
+
+// a sombra do topo vive no fundo fixo: acompanha o scroll, mas não desce quando se puxa para baixo
+$('#app').addEventListener('scroll', e => $('.silk')?.style.setProperty('--shade', -Math.max(0, e.target.scrollTop) + 'px'), { passive: true });
 
 // ---------- arranque ----------
 const still = () => matchMedia('(prefers-reduced-motion:reduce)').matches;

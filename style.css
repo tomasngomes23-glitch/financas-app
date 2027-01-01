@@ -363,7 +363,7 @@ main.enter .tx{animation:slide .45s ease both}
 html{background:var(--end)}
 body{position:relative;background:transparent}
 body::before{content:"";position:absolute;top:0;left:0;right:0;height:640px;z-index:-1;pointer-events:none;
-  background:linear-gradient(180deg,#03050a 0%,rgba(3,5,10,.78) 14%,rgba(8,16,32,.5) 38%,rgba(14,27,50,0) 75%)}
+  background:linear-gradient(180deg,rgba(3,5,10,.7) 0%,rgba(8,14,28,.35) 55%,rgba(14,27,50,0) 100%)}
 
 /* texto branco sobre a zona escura */
 .top .ttl,.h-nav,.monthnav .m,.hero .h-when,.hero-v,.hero .axis,.login-hero h1{color:#fff}
@@ -401,8 +401,8 @@ body::before{content:none}
 #app{position:fixed;inset:0;max-width:none;margin:0;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;
   padding:max(8px,env(safe-area-inset-top)) 18px calc(150px + env(safe-area-inset-bottom))}
 #app>header,#app>main,#app>.warn{max-width:604px;margin-left:auto;margin-right:auto}
-#app::before{content:"";position:absolute;top:0;left:0;right:0;height:640px;z-index:-1;pointer-events:none;
-  background:linear-gradient(180deg,#03050a 0%,rgba(3,5,10,.78) 14%,rgba(8,16,32,.5) 38%,rgba(14,27,50,0) 75%)}
+.silk::before{content:"";position:absolute;top:0;left:0;right:0;height:420px;z-index:1;pointer-events:none;transform:translateY(var(--shade,0px));
+  background:linear-gradient(180deg,rgba(3,5,10,.7) 0%,rgba(8,14,28,.35) 55%,rgba(14,27,50,0) 100%)}
 /* menu: pílula com o + no centro */
 .tabs{display:block}
 .tabs .pill{display:grid;grid-template-columns:1fr 1fr 80px 1fr 1fr;width:100%;padding:6px 4px}
@@ -464,7 +464,6 @@ body::before{content:none}
 /* ===== v3: barra de topo, saldo centrado e cartões ao estilo de app bancária ===== */
 :root{--radius:28px;--surface:rgba(255,255,255,.76);--end:#c9ced6;--silk:linear-gradient(180deg,#0a0e19 0%,#3a4a68 24%,#7f93ad 50%,#b6bfcd 74%,#c9ced6 100%)}
 @media (prefers-color-scheme:dark){:root{--surface:rgba(255,255,255,.09);--end:#070d18;--silk:linear-gradient(180deg,#03050a 0%,#0b1730 34%,#0c1a33 66%,#070d18 100%)}}
-#app::before{height:420px;background:linear-gradient(180deg,rgba(3,5,10,.7) 0%,rgba(8,14,28,.35) 55%,rgba(14,27,50,0) 100%)}
 .top{justify-content:flex-start;gap:10px}
 .top .icon-btn{width:46px;height:46px;flex:none}
 .me{display:grid;place-items:center;width:46px;height:46px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:var(--surface);color:var(--text);font-weight:600;font-size:.9rem;padding:0}
