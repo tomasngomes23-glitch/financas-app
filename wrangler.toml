@@ -1,0 +1,5 @@
+# Configuração do Cloudflare Worker (os segredos T212_KEY e T212_SECRET são criados no painel)
+name = "financas-t212"
+main = "worker/t212.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
