@@ -1,4 +1,5 @@
 // Cloudflare Worker: intermediário entre a app e o Trading 212 (só leitura).
+// Publicado pela Cloudflare a partir do ramo main (ver wrangler.toml).
 // Segredos a criar no Worker: T212_KEY e T212_SECRET. Nunca os escrever neste ficheiro.
 const APP_ORIGIN = 'https://tomasngomes23-glitch.github.io';
 const DATA_REPO = 'tomasngomes23-glitch/financas-dados'; // só quem tem escrita neste repo vê os dados
