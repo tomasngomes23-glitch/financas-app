@@ -460,3 +460,36 @@ body::before{content:none}
 .accs .tx{min-height:72px}
 .accs .amt{font-size:1.05rem;font-weight:800;letter-spacing:-.02em}
 .picks.accp button{display:inline-flex;align-items:center;gap:8px;padding:0 16px 0 5px;min-height:46px}
+
+/* ===== v3: barra de topo, saldo centrado e cartões ao estilo de app bancária ===== */
+:root{--radius:28px;--surface:rgba(255,255,255,.76);--end:#c9ced6;--silk:linear-gradient(180deg,#0a0e19 0%,#3a4a68 24%,#7f93ad 50%,#b6bfcd 74%,#c9ced6 100%)}
+@media (prefers-color-scheme:dark){:root{--surface:rgba(255,255,255,.09);--end:#070d18;--silk:linear-gradient(180deg,#03050a 0%,#0b1730 34%,#0c1a33 66%,#070d18 100%)}}
+#app::before{height:420px;background:linear-gradient(180deg,rgba(3,5,10,.7) 0%,rgba(8,14,28,.35) 55%,rgba(14,27,50,0) 100%)}
+.top{justify-content:flex-start;gap:10px}
+.top .icon-btn{width:46px;height:46px;flex:none}
+.me{display:grid;place-items:center;width:46px;height:46px;flex:none;border-radius:50%;border:2px solid rgba(255,255,255,.75);background:var(--surface);color:var(--text);font-weight:600;font-size:.9rem;padding:0}
+.me.on{background:var(--primary);color:#fff}
+.find{display:flex;align-items:center;gap:10px;flex:1;min-width:0;height:46px;padding:0 16px;border-radius:999px;border:1px solid var(--edge);background:var(--surface);color:var(--muted);box-shadow:var(--glow)}
+main>.ttl,#app>.ttl{color:#fff;max-width:604px;margin:0 auto 10px}
+.hero.main{padding:34px 0 6px;margin-bottom:18px;text-align:center}
+.h-when{display:flex;justify-content:center;align-items:center;gap:5px;text-align:center;font-size:.95rem;font-weight:600;color:rgba(255,255,255,.85)!important}
+.h-when .cur{width:auto;min-height:32px;padding:0 20px 0 2px;border:0;border-radius:0;box-shadow:none;background-color:transparent;background-position:right 0 center;color:#fff;font-size:.95rem;font-weight:600}
+.h-when .cur option{color:#0e1a2b}
+.hero-v{font-size:clamp(3.1rem,15vw,4.2rem);margin:2px 0 14px}
+.hero .h-modes{display:inline-grid;grid-template-columns:repeat(4,auto);background:rgba(255,255,255,.16);border-color:rgba(255,255,255,.14);box-shadow:none}
+.hero .h-modes button{min-height:32px;padding:0 13px;color:rgba(255,255,255,.75)}
+.hero .h-modes button.on{background:rgba(255,255,255,.92);color:#0e1a2b}
+.hero .h-nav{justify-content:center;gap:6px;margin:4px 0 0;font-size:.85rem}
+.hero .daterange{text-align:left}.hero .daterange label{color:#fff}
+.qa{gap:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(76px,1fr));max-width:420px;margin:0 auto 24px}
+.qa .c{width:60px;height:60px;background:rgba(255,255,255,.22);border-color:rgba(255,255,255,.2);color:#fff;box-shadow:none}
+.card.recent{padding:8px 18px 4px}
+.recent .all{display:block;width:100%;min-height:46px;border:0;background:none;color:var(--primary);font-weight:700}
+.tico,.logo,.cat .tico{border-radius:50%}
+.top .search{margin:0}.top .search input{height:46px;min-height:46px}.top .search .ic{top:13px}
+.sumline{margin:12px 0 0;padding:8px 14px;border-radius:999px;background:var(--surface);border:1px solid var(--edge)}
+.day-h>span:last-child:not(:empty){background:var(--surface);border:1px solid var(--edge);padding:3px 12px;border-radius:99px}
+.evo .meter i{border-right-color:transparent}
+.flow{margin:0 0 14px}
+.pill>button .ic{width:23px;height:23px}
+.pill>button.on{color:var(--text);background:var(--navon)}

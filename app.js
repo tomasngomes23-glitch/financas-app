@@ -281,6 +281,8 @@ function ensureMonth(m) {
   loadMonth(m).then(() => { if (state.tab === 'cal' || ((state.tab === 'resumo' || state.tab === 'mov') && periodTx())) state.enter = true; render(); }).catch(e => toast(e.message || 'Erro a carregar', true)).finally(() => loadingM.delete(m));
 }
 
+const curPick = () => state.config.currencies.length > 1 ? `<select class="cur" data-viewcur aria-label="Moeda de visualização">${state.config.currencies.map(c => `<option ${c === viewCur() ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : `<span>${esc(viewCur())}</span>`;
+const heroLabel = t => `<div class="h-when"><span class="h-lbl">${t}</span> · ${curPick()}</div>`;
 const bigMoney = n => eur(n).replace(/([,.]\d{2}\D*)$/, '<small>$1</small>');
 
 // ---------- views ----------
@@ -309,10 +311,14 @@ function shell() {
   state.missingRate.clear();
   const body = !state.config ? skeleton() : ({ contas: viewContas, casa: viewCasa, cal: viewCal, resumo: viewResumo, mov: viewMov, fixas: viewFixas, def: viewDef })[state.tab]();
   return `<header class="top">
-      <div class="who"><h1 class="ttl">${titles[state.tab]}</h1></div>
-      <div class="row" style="gap:8px">${state.config?.currencies.length > 1 ? `<select class="cur" data-viewcur aria-label="Moeda de visualização">${state.config.currencies.map(c => `<option ${c === viewCur() ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select>` : ''}
-      <button class="icon-btn ${state.busy ? 'spinning' : ''}" data-act="refresh" aria-label="Atualizar">${ic('refresh')}</button><button class="icon-btn ${state.tab === 'def' ? 'on' : ''}" data-tab="def" aria-label="Definições">${ic('sliders')}</button></div>
+      <button type="button" class="me ${state.tab === 'def' ? 'on' : ''}" data-tab="def" aria-label="Definições">${esc(String(S.who).trim().slice(0, 2).toUpperCase())}</button>
+      ${state.tab === 'mov' && state.config
+        ? `<div class="search grow">${ic('search')}<input data-filter="q" placeholder="Pesquisar" value="${esc(state.filter.q)}" aria-label="Pesquisar movimentos"></div>`
+        : `<button type="button" class="find" data-act="find">${ic('search')}<span>Pesquisar</span></button>`}
+      <button class="icon-btn" data-tab="cal" aria-label="Calendário">${ic('calendar')}</button>
+      <button class="icon-btn ${state.busy ? 'spinning' : ''}" data-act="refresh" aria-label="Atualizar">${ic('refresh')}</button>
     </header>
+    ${state.tab === 'def' ? `<h1 class="ttl">${titles.def}</h1>` : ''}
     ${state.missingRate.size ? `<div class="warn">${ic('zap')}<span>Sem taxa de câmbio para <b>${[...state.missingRate].map(esc).join(', ')}</b> — os totais podem estar errados. Define-a em Definições › Moedas.</span></div>` : ''}
     <main class="${state.enter ? 'enter' : ''}">${body}</main>
     <nav class="tabs" aria-label="Navegação"><div class="pill">${tabs.map(t => !t ? `<div class="mid">${state.config ? `<button class="add" data-act="add" aria-label="Novo movimento">${ic('plus')}</button>` : ''}</div>` : `<button class="${isOn(t[0]) ? 'on' : ''}" data-tab="${t[0]}" ${isOn(t[0]) ? 'aria-current="page"' : ''}>${ic(t[1])}<span>${t[2]}</span></button>`).join('')}</div></nav>`;
@@ -407,18 +413,25 @@ function heroCard(r, inc, exp, bal, tx) {
   }
   const current = td >= r.from && td <= r.to, left = current ? Math.round((pd(r.to) - pd(td)) / 864e5) + 1 : 0;
   const foot = bal < 0 ? `<b class="neg">${eur(-bal)}</b> acima das receitas` : current && inc ? `<b>${eur(bal / left)}</b> por dia até ao fim` : '';
-  return `<div class="h-modes">${modes.map(([k, l]) => `<button type="button" class="${p.mode === k ? 'on' : ''}" data-pmode="${k}" aria-pressed="${p.mode === k}">${l}</button>`).join('')}</div>
-    ${p.mode === 'custom'
-      ? `<div class="daterange"><div><label for="d-from">De</label><input id="d-from" type="date" value="${r.from}" data-prange="from"></div><div><label for="d-to">Até</label><input id="d-to" type="date" value="${r.to}" data-prange="to"></div></div>`
-      : `<div class="h-nav"><button type="button" data-act="prev" aria-label="Anterior">${ic('chevL')}</button><b>${esc(r.label)}</b><button type="button" data-act="next" aria-label="Seguinte">${ic('chevR')}</button></div>`}
-    <section class="hero">
-      <div class="h-when">Saldo</div>
+  const qa = (attr, icon, label) => `<button type="button" ${attr}><span class="c">${ic(icon)}</span>${label}</button>`;
+  const hero = `<section class="hero main">
+      ${heroLabel('Saldo')}
       <div class="hero-v ${bal < 0 ? 'neg' : ''}" data-v="${bal}">${bigMoney(bal)}</div>
+      <div class="h-modes">${modes.map(([k, l]) => `<button type="button" class="${p.mode === k ? 'on' : ''}" data-pmode="${k}" aria-pressed="${p.mode === k}">${l}</button>`).join('')}</div>
+      ${p.mode === 'custom'
+        ? `<div class="daterange"><div><label for="d-from">De</label><input id="d-from" type="date" value="${r.from}" data-prange="from"></div><div><label for="d-to">Até</label><input id="d-to" type="date" value="${r.to}" data-prange="to"></div></div>`
+        : `<div class="h-nav"><button type="button" data-act="prev" aria-label="Anterior">${ic('chevL')}</button><b>${esc(r.label)}</b><button type="button" data-act="next" aria-label="Seguinte">${ic('chevR')}</button></div>`}
+    </section>
+    <div class="qa">${qa('data-act="addin"', 'download', 'Receita')}${qa('data-act="addtransfer"', 'repeat', 'Transferir')}${qa('data-tab="fixas"', 'zap', 'Fixas')}</div>`;
+  const last = [...tx].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 3);
+  const recent = last.length ? `<div class="card list recent">${last.map(txRow).join('')}<button type="button" class="all" data-tab="mov">Ver tudo</button></div>` : '';
+  const totals = tx.length ? `<div class="flow"><div><small><i class="in"></i>Receitas</small><b>${eur(inc)}</b></div><div><small><i class="out"></i>Despesas</small><b>${eur(exp)}</b>${deltaChip(r, exp)}</div></div>` : '';
+  const evo = chart || inc ? `<section class="card evo"><div class="card-h"><h2>Evolução do saldo</h2></div>
       ${chart}
-      <div class="flow"><div><small><i class="in"></i>Receitas</small><b>${eur(inc)}</b></div><div><small><i class="out"></i>Despesas</small><b>${eur(exp)}</b>${deltaChip(r, exp)}</div></div>
       ${inc ? `<div class="meter" role="img" aria-label="${pct}% das receitas gasto"><i style="width:${Math.min(100, pct)}%"></i></div>
       <div class="foot"><span><b>${pct}%</b> gasto</span><span>${foot}</span></div>` : ''}
-    </section>`;
+    </section>` : '';
+  return hero + recent + totals + evo;
 }
 
 // deslizar o dedo no gráfico mostra o saldo desse dia
@@ -426,8 +439,8 @@ function scrub(e) {
   const c = e.target.closest?.('[data-scrub]'); if (!c) return;
   const d = JSON.parse(c.dataset.scrub), box = c.getBoundingClientRect();
   const i = Math.max(0, Math.min(d.length - 1, Math.round((e.clientX - box.left) / box.width * (d.length - 1))));
-  const [name, money_, x, y] = d[i], card = c.closest('.hero');
-  card.querySelector('.h-when').textContent = 'Saldo a ' + name;
+  const [name, money_, x, y] = d[i], card = $('.hero.main');
+  card.querySelector('.h-lbl').textContent = 'Saldo a ' + name;
   card.querySelector('.hero-v').innerHTML = money_;
   c.querySelector('.cur-line').style.left = c.querySelector('.cur-dot').style.left = x + '%';
   c.querySelector('.cur-dot').style.top = y + '%';
@@ -437,8 +450,8 @@ document.addEventListener('pointerdown', scrub);
 document.addEventListener('pointermove', scrub);
 function unscrub() {
   document.querySelectorAll('.chart.scrubbing').forEach(c => {
-    const d = JSON.parse(c.dataset.scrub), [, , x, y] = d[d.length - 1], card = c.closest('.hero'), v = card.querySelector('.hero-v');
-    card.querySelector('.h-when').textContent = 'Saldo';
+    const d = JSON.parse(c.dataset.scrub), [, , x, y] = d[d.length - 1], card = $('.hero.main'), v = card.querySelector('.hero-v');
+    card.querySelector('.h-lbl').textContent = 'Saldo';
     v.innerHTML = bigMoney(+v.dataset.v);
     c.querySelector('.cur-line').style.left = c.querySelector('.cur-dot').style.left = x + '%';
     c.querySelector('.cur-dot').style.top = y + '%';
@@ -508,7 +521,6 @@ function viewMovList() {
   const opt = (arr, cur, all) => `<option value="">${all}</option>` + arr.map(x => `<option ${x === cur ? 'selected' : ''}>${esc(x)}</option>`).join('');
   const sIn = sum(list.filter(t => t.kind === 'receita')), sOut = sum(list.filter(t => t.kind !== 'receita'));
   return `${periodBar()}
-  <div class="search">${ic('search')}<input data-filter="q" placeholder="Pesquisar movimentos" value="${esc(f.q)}" aria-label="Pesquisar"></div>
   <div class="pills"><select data-filter="section" aria-label="Secção">${opt(c.sections, f.section, 'Todas as secções')}</select>
     <select data-filter="type" aria-label="Tipo">${opt(c.types, f.type, 'Todos os tipos')}</select></div>
   ${nRev ? `<button type="button" class="reviewbar ${f.review ? 'on' : ''}" data-act="review">${ic('zap')}<span><b>${nRev}</b> do Apple Pay por rever${f.review ? ' — a mostrar só estes' : ''}</span></button>` : ''}
@@ -580,7 +592,7 @@ function viewContas() {
   const trs = [...(state.transfers || [])].sort((a, b) => (b.date + b.id).localeCompare(a.date + a.id)).slice(0, 8);
   const nm = id => accById(id)?.name || '(conta apagada)';
   const order = accs.map((a, i) => i).sort((x, y) => inView[y] - inView[x]);
-  return `<section class="hero"><div class="h-when">Total em contas</div><div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div>
+  return `<section class="hero">${heroLabel('Total em contas')}<div class="hero-v ${total < 0 ? 'neg' : ''}" data-v="${total ?? 0}">${total == null ? '…' : bigMoney(total)}</div>
       <div class="h-sub">${accs.length} conta${accs.length > 1 ? 's' : ''}${new Set(accs.map(a => a.currency)).size > 1 ? ' · ' + [...new Set(accs.map(a => a.currency))].join(' + ') : ''}</div></section>
     <div class="qa"><button type="button" data-act="addtransfer"><span class="c">${ic('repeat')}</span>Transferir</button><button type="button" data-act="addacc"><span class="c">${ic('plus')}</span>Nova conta</button></div>
     ${ready && pos > 0 ? `<section class="card"><div class="card-h"><h2>Onde está o dinheiro</h2></div>
@@ -1112,6 +1124,8 @@ document.addEventListener('click', e => {
     }
     case 'showall': localStorage.removeItem(LSH); return render();
     case 'add': return txForm();
+    case 'addin': return txForm(null, 'receita');
+    case 'find': state.tab = 'mov'; state.enter = true; render(); return $('[data-filter="q"]')?.focus();
     case 'addrec': return recForm();
     case 'addacc': return accForm();
     case 'addtransfer': return transferForm();
@@ -1164,7 +1178,7 @@ function countUp() {
     if (!m) return;
     const to = parseFloat(m[2].replace(/[^\d,]/g, '').replace(',', '.')), t0 = performance.now();
     const step = t => {
-      if (!el.isConnected || el.closest('.hero')?.querySelector('.scrubbing')) return;
+      if (!el.isConnected || (el.closest('.hero') && $('.chart.scrubbing'))) return;
       const k = Math.min(1, (t - t0) / 900);
       if (k === 1) { el.innerHTML = final; return; }
       const txt = m[1] + (to * (1 - Math.pow(1 - k, 4))).toFixed(2).replace('.', ',') + m[3];

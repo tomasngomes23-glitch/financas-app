@@ -33,6 +33,11 @@ void main(){
   vec3 base=mix(c0,c1,smoothstep(0.0,0.55,ty));
   base=mix(base,c2,smoothstep(0.45,1.0,ty));
   vec3 col=base*(0.7+0.55*diff*k)+spec*0.17*k*vec3(0.72,0.84,1.0);
+  // trama do tecido (malha fina em diagonal, deformada pelas pregas)
+  vec2 q=mat2(0.94,-0.34,0.34,0.94)*(warp(p,t)*46.0);
+  float weave=sin(q.x*3.1416)*sin(q.y*3.1416);
+  col*=1.0+weave*0.08*(1.0-smoothstep(0.6,1.0,ty));
+  col=mix(col,c2,smoothstep(0.62,1.0,ty)*0.7);
   gl_FragColor=vec4(col,1.0);
 }`;
   const sh = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return gl.getShaderParameter(s, gl.COMPILE_STATUS) ? s : null; };
@@ -50,9 +55,9 @@ void main(){
   const mq = matchMedia('(prefers-color-scheme: dark)'), still = matchMedia('(prefers-reduced-motion: reduce)');
   const pal = d => d
     ? { c0: [0.012, 0.02, 0.045], c1: [0.06, 0.11, 0.2], c2: [0.03, 0.06, 0.12], k: 0.75 }
-    : { c0: [0.035, 0.065, 0.12], c1: [0.43, 0.52, 0.66], c2: [0.66, 0.73, 0.83], k: 1 };
+    : { c0: [0.04, 0.055, 0.10], c1: [0.42, 0.50, 0.63], c2: [0.79, 0.81, 0.84], k: 1 };
   function size() {
-    const w = Math.max(2, Math.round(host.clientWidth * 0.45)), h = Math.max(2, Math.round(host.clientHeight * 0.45));
+    const w = Math.max(2, Math.round(host.clientWidth * 0.75)), h = Math.max(2, Math.round(host.clientHeight * 0.75));
     if (cv.width !== w || cv.height !== h) { cv.width = w; cv.height = h; gl.viewport(0, 0, w, h); }
   }
   function draw(ms) {
